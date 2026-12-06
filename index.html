@@ -83,6 +83,15 @@ main.clock-only #v-body, main.clock-only #v-stick, main.clock-only #jointBtn, ma
 #dialCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;border-radius:4px;background:var(--stage)}
 #labelCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #bodyCv.clock{position:relative;background:transparent;cursor:default}
+.fsbar{display:none}
+.fsBtn{white-space:nowrap}
+.fs{position:fixed!important;inset:0;z-index:1000;border-radius:0!important;background:var(--stage);margin:0}
+.fs #ed{height:100%!important;height:100dvh!important}
+.bodywrap.fs #bodyCv{aspect-ratio:auto;height:100%;height:100dvh;border-radius:0}
+.fs .fsbar{display:flex;gap:6px;flex-wrap:wrap;position:absolute;top:max(10px,env(safe-area-inset-top,0px));right:max(10px,env(safe-area-inset-right,0px));z-index:5;max-width:calc(100% - 20px);justify-content:flex-end}
+.fs .fsbar button,.fs .fsbar select{box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.fs .fsbar .fsExit{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+body.fsOpen{overflow:hidden}
 .drophint{position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 18%,transparent);border:2px dashed var(--accent);font:500 1rem var(--body);color:var(--ink);pointer-events:none}
 </style>
 
@@ -108,6 +117,7 @@ main.clock-only #v-body, main.clock-only #v-stick, main.clock-only #jointBtn, ma
         <button class="icon" id="zoomOut" aria-label="Zoom out">−</button>
         <button class="icon" id="zoomFit" aria-label="Fit drawing">fit</button>
         <button class="icon" id="zoomIn" aria-label="Zoom in">+</button>
+        <button class="fsBtn" id="edFs" title="Full screen editor, with zoom and pan for fine finger work">Full screen</button>
       </div>
       <div class="models" id="modelsBox" hidden>
         <strong>The detector files didn't load from this site.</strong> You can download them and load them here instead (you can pick all three at once). This browser remembers them.
@@ -141,6 +151,7 @@ main.clock-only #v-body, main.clock-only #v-stick, main.clock-only #jointBtn, ma
         <div class="row"><button id="gBack">Back</button><button id="gSkip">Skip question</button><button id="gStop">Finish</button><label class="check"><input type="checkbox" id="gFine"> Fine-tune the current body</label><span class="status" id="gTime"></span></div>
       </div>
       <div class="stagewrap" id="stage">
+        <div class="fsbar"><label class="check" style="background:var(--panel);padding:6px 9px;border-radius:5px;border:1px solid var(--line)"><input type="checkbox" id="fsHands" checked> Fingers</label><button class="icon" id="fsEdOut" aria-label="Zoom out">−</button><button class="icon" id="fsEdFit" aria-label="Fit drawing">fit</button><button class="icon" id="fsEdIn" aria-label="Zoom in">+</button><button class="fsExit" id="fsEdExit">Exit full screen</button></div>
         <canvas id="ed" tabindex="0" aria-label="Drawing with draggable joints"></canvas>
         <div class="drophint" id="dropHint" hidden>Drop the drawing to load it</div>
       </div>
@@ -191,13 +202,15 @@ main.clock-only #v-body, main.clock-only #v-stick, main.clock-only #jointBtn, ma
           <div class="row"><button id="jointBtn" aria-pressed="true" title="Show joint handles on the body; drag one to bend that joint">Joints on</button>
           <button id="creaseBtn" aria-pressed="true" title="Ink lines at the navel and nipples, under the breasts on the female body, and along the pecs on the male body">Contours on</button>
           <button id="palmBtn" aria-pressed="true" title="Mark each palm with a P that can only be seen from the palm side">Palms: P on</button>
-          <select id="sex" aria-label="Body"><option value="female">Female</option><option value="male">Male</option></select></div>
+          <select id="sex" aria-label="Body"><option value="female">Female</option><option value="male">Male</option></select><button id="randPerson" title="Random sex, body, skin tone, hair style and hair colour">Random person</button></div>
         </div>
-        <div class="bodywrap"><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
+        <div class="bodywrap" id="bodyWrap"><div class="fsbar"><button class="icon" id="fsBOut" aria-label="Zoom out">−</button><button class="icon" id="fsBFit" aria-label="Reset zoom">fit</button><button class="icon" id="fsBIn" aria-label="Zoom in">+</button><button id="fsBFront">Front</button><button id="fsBSide">Side</button><button id="fsBSave">Save image</button><button class="fsExit" id="fsBExit">Exit full screen</button></div><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
         <canvas id="pv" width="600" height="750" aria-label="3D stick preview of the converted pose, drag to turn" hidden></canvas>
         <div class="row" style="justify-content:space-between">
-          <span class="status">Drag a joint dot to bend it; drag elsewhere to turn</span>
-          <div class="row"><button id="viewFront">Front</button><button id="viewSide">Side</button><button id="clockBtn" aria-pressed="false" title="A gag: the body as a clock, seen from the side. Front leg is the minute hand, back leg the hour hand, an arm the second hand">Clock</button><button id="saveImg">Save image</button></div>
+          <span class="status">Drag a joint dot to bend it; drag elsewhere to turn. Scroll or pinch to zoom; right-drag, Shift-drag or two fingers to pan.</span>
+          <div class="row"><button id="viewFront">Front</button><button id="viewSide">Side</button><button id="clockBtn" aria-pressed="false" title="A gag: the body as a clock, seen from the side. Front leg is the minute hand, back leg the hour hand, an arm the second hand">Clock</button><button id="saveImg">Save image</button><button class="fsBtn" id="bodyFs" title="Full screen 3D view, with zoom and pan">Full screen</button></div>
+        <div class="row" style="justify-content:flex-end"><button class="icon" id="bOut" aria-label="Zoom out the 3D view">−</button><button class="icon" id="bFit" aria-label="Reset 3D zoom">fit</button><button class="icon" id="bIn" aria-label="Zoom in the 3D view">+</button>
+          <label for="imgSize" style="margin-left:6px">Image size</label><select id="imgSize" aria-label="Saved image size"><option value="1">Screen size</option><option value="2" selected>2× screen</option><option value="4">4× screen</option><option value="h1080">1080 px tall</option><option value="h2160">2160 px tall (4K)</option><option value="h4320">4320 px tall (8K)</option></select></div>
         <div class="row" style="justify-content:center"><div class="clockTime" id="clockTime" hidden>00:00:00</div><button id="clockLabels" aria-pressed="true" hidden title="H, M and S on the hour leg, minute leg and second arm">H M S labels: auto</button></div>
         </div>
         <div class="row" style="justify-content:space-between">
@@ -621,15 +634,20 @@ function hit(x,y){
   let best=null,bd=R; for(const n of [...BODY,'neck']){ const [a,b]=toS(pt(n)); const dd=Math.hypot(a-x,b-y); if(dd<bd){bd=dd;best={kind:'body',name:n};} }
   return best;
 }
-let drag=null;
+let drag=null; const edPts=new Map(); let edPinch=null;
+const edPinchState=()=>{ const [a,b]=[...edPts.values()]; return {d:Math.hypot(a[0]-b[0],a[1]-b[1])||1, mx:(a[0]+b[0])/2, my:(a[1]+b[1])/2}; };
 ed.addEventListener('pointerdown',e=>{
-  const r=ed.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top; ed.setPointerCapture(e.pointerId);
+  const r=ed.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top; ed.setPointerCapture(e.pointerId); edPts.set(e.pointerId,[x,y]);
+  if(edPts.size===2){ if(drag?.kind==='joint') update(); drag=null; edPinch=edPinchState(); return; } // two fingers: zoom and pan
+  if(edPts.size>2) return;
   const h=hit(x,y);
   if(h){ st.sel=h; drag={kind:'joint',h}; showSel(); drawEd(); }
   else drag={kind:'pan',x,y,ox:st.ox,oy:st.oy};
 });
 ed.addEventListener('pointermove',e=>{
-  if(!drag) return; const r=ed.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top;
+  const r=ed.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top; if(edPts.has(e.pointerId)) edPts.set(e.pointerId,[x,y]);
+  if(edPinch&&edPts.size===2){ const q=edPinchState(); st.ox+=q.mx-edPinch.mx; st.oy+=q.my-edPinch.my; zoomAt(q.d/edPinch.d,q.mx,q.my); edPinch=q; return; }
+  if(!drag) return;
   if(drag.kind==='pan'){ st.ox=drag.ox+x-drag.x; st.oy=drag.oy+y-drag.y; drawEd(); return; }
   const h=drag.h, p=toI(x,y);
   if(h.kind==='body'){ if(h.name==='neck') return; const q=st.P[h.name], dx=p.x-q.x, dy=p.y-q.y; q.x=p.x; q.y=p.y;
@@ -638,7 +656,7 @@ ed.addEventListener('pointermove',e=>{
   if(st.mode==='bones') solveDepth();
   update(false);
 });
-const endDrag=()=>{ if(drag?.kind==='joint') update(); drag=null; };
+const endDrag=e=>{ edPts.delete(e.pointerId); if(edPts.size<2) edPinch=null; if(drag?.kind==='joint') update(); drag=null; };
 ed.addEventListener('pointerup',endDrag); ed.addEventListener('pointercancel',endDrag);
 ed.addEventListener('wheel',e=>{ e.preventDefault(); const r=ed.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY*.0015), e.clientX-r.left, e.clientY-r.top); },{passive:false});
 $('zoomIn').onclick=()=>{ const r=ed.getBoundingClientRect(); zoomAt(1.4,r.width/2,r.height/2); };
@@ -947,6 +965,18 @@ for(const [k,id] of [['af','afS'],['as','asS'],['ca','caS']]) $(id).oninput=e=>{
   const r=st.body.race, v=e.target.value/100, others=['af','as','ca'].filter(x=>x!==k), rest=others.reduce((s,x)=>s+r[x],0);
   r[k]=v; for(const x of others) r[x]= rest>1e-6 ? r[x]/rest*(1-v) : (1-v)/2; bodyChanged('w'); };
 for(const u of ['metric','imperial']) $('u-'+u).onclick=()=>{ st.body.units=u; for(const k of ['metric','imperial']) $('u-'+k).setAttribute('aria-pressed',k===u); showBody(); };
+// random person: sex, age, height, weight, build, proportions, breasts, features, skin tone, hair style and colour
+$('randPerson').onclick=()=>{
+  const R=(a,b)=>a+Math.random()*(b-a), N=(m,sd)=>{ let u=0,v=0; while(!u) u=Math.random(); while(!v) v=Math.random(); return m+sd*Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }, pick=a=>a[Math.floor(Math.random()*a.length)];
+  const g=Math.random()<.5?0:1, hcm=Math.min(H_MAX-5,Math.max(H_MIN+5,N(g?176:163,7))), bmi=Math.min(34,Math.max(18.5,N(23.5,3.5))), build=R(.15,.9);
+  const rr=[R(0,1),R(0,1),R(0,1)], rs=rr.reduce((a,b)=>a+b,0);
+  Object.assign(st.body,freshBody(g),{age:Math.round(R(25,60)), heightCm:Math.round(hcm*2)/2, kg:Math.round(bmi*(hcm/100)**2*10)/10, build, buildUsed:build, prop:R(.3,.8), cup:R(.1,.9), firm:R(.2,.8), race:{af:rr[0]/rs,as:rr[1]/rs,ca:rr[2]/rs}});
+  $('sex').value=g?'male':'female';
+  const ti=Math.floor(Math.random()*TONES.length); $('tone').value=String(ti); setSkin(TONES[ti].ramp);
+  HAIR.style=pick(HAIR_STYLES.map(x=>x[0]).filter(x=>x!=='none')); HAIR.userSet=true; $('hairStyle').value=HAIR.style;
+  HAIR.color=pick(HAIR_COLORS)[0]; $('hairColor').value=HAIR.color; $('hairPick').value=HAIR.color.toLowerCase(); hairUniforms();
+  syncModSliders(); bodyChanged('kg');
+};
 $('bodyReset').onclick=()=>{ Object.assign(st.body,freshBody(st.body.gender<.5?0:1)); syncModSliders(); bodyChanged('w'); };
 $('sex').onchange=e=>{ const g=e.target.value==='male'?1:0; Object.assign(st.body,{gender:g, heightCm:typicalHeight(g), kg:null, w:null}); if(SH.ready) bodyChanged('w'); };
 // ---- the 276 detailed MakeHuman sliders, grouped as in MakeHuman ----
@@ -1724,7 +1754,8 @@ function renderBody(){
   // fixed frame a little over 2.1 m tall, feet on a shared floor line, so heights compare at a glance
   const clk=!!window.__clockOn, HY=H3.size.y; // clock mode: frame the full sweep of the legs and the arm
   const span=clk?Math.max(HY*1.75, HY*1.6*h/w):Math.max(22, HY*1.04, H3.size.x*1.1*h/w);
-  H3.camera.position.set(0,0,span/2/Math.tan(THREE.MathUtils.degToRad(14))); H3.camera.lookAt(0,0,0); H3.camera.updateProjectionMatrix();
+  const zm=clk?1:(H3.zoom||1), px=clk?0:(H3.pan?.x||0), py=clk?0:(H3.pan?.y||0); H3.span=span/zm;
+  H3.camera.position.set(px,py,span/zm/2/Math.tan(THREE.MathUtils.degToRad(14))); H3.camera.lookAt(px,py,0); H3.camera.updateProjectionMatrix();
   H3.pivot.position.set(clk?(window.__clk?.xo||0):0, clk?.02*HY+(window.__clk?.yo||0):-span*.48+HY/2, 0);
   H3.pivot.rotation.set(st.view.pitch, st.view.yaw, 0, 'XYZ');
   skinMat.uniforms.lightDir.value.copy(SUN).applyEuler(H3.pivot.rotation);
@@ -1740,24 +1771,62 @@ function drawPv(){
   $('bodyCv').hidden=!body; $('pv').hidden=body;
   if(body) renderBody(); else drawStick();
 }
-{ const cv=$('bodyCv'); let dr=null;
+{ const cv=$('bodyCv'); let dr=null; const pts=new Map(); let pinch=null;
   const xy=e=>{ const r=cv.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; };
-  cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); const [x,y]=xy(e);
+  cv.addEventListener('contextmenu',e=>e.preventDefault());
+  cv.addEventListener('wheel',e=>{ if(window.__clockOn) return; e.preventDefault(); const [x,y]=xy(e); bodyZoom(Math.exp(-e.deltaY*.0015),x,y); },{passive:false});
+  const pinchState=()=>{ const [a,b]=[...pts.values()]; return {d:Math.hypot(a[0]-b[0],a[1]-b[1])||1, mx:(a[0]+b[0])/2, my:(a[1]+b[1])/2}; };
+  cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); const [x,y]=xy(e); pts.set(e.pointerId,[x,y]);
     if(window.__clockOn){ dr=null; return; } // clock: the view is fixed
+    if(pts.size===2){ if(dr?.kind==='joint'){ PH.sel=null; } dr=null; pinch=pinchState(); return; } // two fingers: zoom and pan
+    if(pts.size>2) return;
+    if(e.button===1||e.button===2||e.shiftKey){ dr={kind:'pan',x,y}; cv.style.cursor='move'; return; }
     const h=H3.mode==='body'?pickHandle(x,y):null;
     if(h){ PH.sel=h.id; dr={kind:'joint',h}; cv.style.cursor='grabbing'; drawPv(); return; }
     dr={kind:'orbit',x:e.clientX,y:e.clientY,yaw:st.view.yaw,pitch:st.view.pitch}; cv.style.cursor='grabbing'; });
-  cv.addEventListener('pointermove',e=>{ if(!dr) return;
+  cv.addEventListener('pointermove',e=>{ if(pts.has(e.pointerId)) pts.set(e.pointerId,xy(e));
+    if(pinch&&pts.size===2){ const q=pinchState(); bodyZoom(q.d/pinch.d,q.mx,q.my); bodyPanBy(q.mx-pinch.mx,q.my-pinch.my); pinch=q; return; }
+    if(!dr) return;
+    if(dr.kind==='pan'){ const [x,y]=xy(e); bodyPanBy(x-dr.x,y-dr.y); dr.x=x; dr.y=y; return; }
     if(dr.kind==='joint'){ const [x,y]=xy(e); dragHandleTo(dr.h,x,y); update(false); return; }
     st.view.yaw=dr.yaw+(e.clientX-dr.x)*.01; st.view.pitch=Math.max(-1.4,Math.min(1.4,dr.pitch+(e.clientY-dr.y)*.01)); drawPv(); });
-  const end=()=>{ if(dr?.kind==='joint'){ PH.sel=null; update(); } dr=null; cv.style.cursor='grab'; }; cv.addEventListener('pointerup',end); cv.addEventListener('pointercancel',end); }
+  const end=e=>{ pts.delete(e.pointerId); if(pts.size<2) pinch=null; if(dr?.kind==='joint'){ PH.sel=null; update(); } dr=null; cv.style.cursor='grab'; }; cv.addEventListener('pointerup',end); cv.addEventListener('pointercancel',end); }
+// zoom about a point on the 3D view, and pan by screen pixels (camera moves in the view plane)
+function bodyZoom(f,x,y){ const cv=$('bodyCv'), w=cv.clientWidth, h=cv.clientHeight, z0=H3.zoom||1, z1=Math.min(12,Math.max(.4,z0*f)); if(z1===z0) return;
+  const k=(H3.span||22)/h; H3.pan??={x:0,y:0}; const ox=(x-w/2)*k, oy=-(y-h/2)*k, r=1-z0/z1;
+  H3.pan.x+=ox*r; H3.pan.y+=oy*r; H3.zoom=z1; drawPv(); }
+function bodyPanBy(dx,dy){ const k=(H3.span||22)/$('bodyCv').clientHeight; H3.pan??={x:0,y:0}; H3.pan.x-=dx*k; H3.pan.y+=dy*k; drawPv(); }
+function bodyFit(){ H3.zoom=1; H3.pan={x:0,y:0}; drawPv(); }
+{ const c=()=>{ const cv=$('bodyCv'); return [cv.clientWidth/2, cv.clientHeight/2]; };
+  for(const [a,f] of [['bIn',1.4],['fsBIn',1.4],['bOut',1/1.4],['fsBOut',1/1.4]]) $(a).onclick=()=>{ const [x,y]=c(); bodyZoom(f,x,y); };
+  $('bFit').onclick=$('fsBFit').onclick=bodyFit;
+  $('fsBFront').onclick=()=>$('viewFront').click(); $('fsBSide').onclick=()=>$('viewSide').click(); $('fsBSave').onclick=()=>$('saveImg').click(); }
+// full screen: the panel fills the window (and the screen, where the browser allows it)
+function setFs(el, on, after){
+  el.classList.toggle('fs',on); document.body.classList.toggle('fsOpen',!!document.querySelector('.fs'));
+  try{ if(on&&el.requestFullscreen&&!document.fullscreenElement) el.requestFullscreen().catch(()=>{}); else if(!on&&document.fullscreenElement) document.exitFullscreen().catch(()=>{}); }catch(e){}
+  requestAnimationFrame(()=>after&&after());
+}
+const edAfter=()=>{ sizeEd(); fit(); drawEd(); };
+$('edFs').onclick=()=>setFs($('stage'),true,edAfter); $('fsEdExit').onclick=()=>setFs($('stage'),false,edAfter);
+$('bodyFs').onclick=()=>setFs($('bodyWrap'),true,drawPv); $('fsBExit').onclick=()=>setFs($('bodyWrap'),false,drawPv);
+document.addEventListener('fullscreenchange',()=>{ if(!document.fullscreenElement) for(const el of document.querySelectorAll('.fs')) setFs(el,false,el.id==='stage'?edAfter:drawPv); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') for(const el of document.querySelectorAll('.fs')) setFs(el,false,el.id==='stage'?edAfter:drawPv); });
+$('fsEdIn').onclick=()=>$('zoomIn').click(); $('fsEdOut').onclick=()=>$('zoomOut').click(); $('fsEdFit').onclick=()=>$('zoomFit').click();
+$('fsHands').onchange=e=>{ $('showHands').checked=e.target.checked; drawEd(); };
+$('showHands').addEventListener('change',e=>{ $('fsHands').checked=e.target.checked; });
+window.addEventListener('resize',()=>{ if($('bodyWrap').classList.contains('fs')) drawPv(); });
 $('jointBtn').onclick=()=>{ PH.on=!PH.on; $('jointBtn').setAttribute('aria-pressed',PH.on); $('jointBtn').textContent='Joints '+(PH.on?'on':'off'); drawPv(); };
 for(const m of ['body','stick']) $('v-'+m).onclick=()=>{ H3.mode=m; for(const k of ['body','stick']) $('v-'+k).setAttribute('aria-pressed',k===m); drawPv(); };
 $('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent background, for drawing reference
   if(!H3.ok||!SH.cur) return;
-  const cv=$('bodyCv'), w=cv.clientWidth, h=cv.clientHeight, pr=H3.renderer.getPixelRatio();
-  const was=PH.on; PH.on=false; H3.renderer.setPixelRatio(Math.max(3,pr)); renderBody();
-  cv.toBlob(b=>{ PH.on=was; H3.renderer.setPixelRatio(pr); renderBody(); if(b) save(b, (H3.sex)+'-pose-reference.png', 'image/png'); });
+  const cv=$('bodyCv'), w=cv.clientWidth, h=cv.clientHeight, pr=H3.renderer.getPixelRatio(), v=$('imgSize').value;
+  // same framing as the view on screen, rendered at the chosen size (capped by what this graphics card can draw)
+  const gl=H3.renderer.getContext(), maxPx=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS), 8192);
+  let ratio=v.startsWith('h')?(+v.slice(1))/h:(+v)*(devicePixelRatio||1); ratio=Math.min(ratio, maxPx/Math.max(w,h));
+  const W=Math.round(w*ratio), Hh=Math.round(h*ratio);
+  const was=PH.on; PH.on=false; H3.renderer.setPixelRatio(ratio); renderBody();
+  cv.toBlob(b=>{ PH.on=was; H3.renderer.setPixelRatio(pr); renderBody(); if(b){ save(b, `${H3.sex}-pose-reference-${W}x${Hh}.png`, 'image/png'); } });
 };
 $('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
 $('palmBtn').onclick=()=>{ H3.palms=!H3.palms; $('palmBtn').setAttribute('aria-pressed',H3.palms); $('palmBtn').textContent='Palms: P '+(H3.palms?'on':'off'); (H3.palmMarks||[]).forEach(m=>m.visible=H3.palms); drawPv(); };
