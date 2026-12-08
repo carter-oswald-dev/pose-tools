@@ -822,15 +822,17 @@ const VS = `
 uniform float outline;
 attribute float suit;
 attribute float trim;
-attribute float trim2;
+attribute vec4 seamA;
+attribute vec4 seamB;
 attribute vec3 suv;
 varying vec3 vN;
 varying float vSuit;
 varying float vTrim;
-varying float vTrim2;
+varying vec4 vSeamA;
+varying vec4 vSeamB;
 varying vec3 vSuv;
 void main(){
-  vSuit = suit; vTrim = trim; vTrim2 = trim2; vSuv = suv;
+  vSuit = suit; vTrim = trim; vSeamA = seamA; vSeamB = seamB; vSuv = suv;
   #include <skinbase_vertex>
   #include <beginnormal_vertex>
   #include <skinnormal_vertex>
@@ -854,7 +856,8 @@ uniform vec3 seamCol;
 varying vec3 vN;
 varying float vSuit;
 varying float vTrim;
-varying float vTrim2;
+varying vec4 vSeamA;
+varying vec4 vSeamB;
 varying vec3 vSuv;
 uniform int suitPat;
 void main(){
@@ -873,7 +876,8 @@ void main(){
     if(suited) c = d > edge ? suitCol[1] : suitCol[0];
   }
   bool yellow = vTrim > 0.0;
-  if(suitPat == 2) yellow = abs(vTrim) < 1.0 || abs(vTrim2) < 1.0;
+  if(suitPat == 2){ vec4 a = abs(vSeamA), b = abs(vSeamB);
+    yellow = min(min(a.x,a.y),min(a.z,a.w)) < 1.0 || min(min(b.x,b.y),b.z) < 1.0; }
   if(suitPat == 1 && length(vSuv.xy) > 0.9){   // short vectors mean a triangle spans two limbs: leave those plain
     // interlocking shapes: zigzag-edged bands that wrap each limb and the torso, so yellow and navy teeth mesh into each other
     float turn = atan(vSuv.y, vSuv.x) / 6.2831853;
@@ -1329,7 +1333,7 @@ function initBody(){
     H3.renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
     H3.scene=new THREE.Scene(); H3.camera=new THREE.PerspectiveCamera(28,4/5,1,400);
     H3.pivot=new THREE.Group(); H3.scene.add(H3.pivot);
-    skinMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, suitPat:{value:0}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
+    skinMat=new THREE.ShaderMaterial({extensions:{derivatives:true}, vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, suitPat:{value:0}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
     eyeMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, uniforms:{outline:{value:0}, color:{value:hexRGB('#4a3b35')}}});
     lineMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, side:THREE.BackSide, uniforms:{outline:{value:.035}, color:{value:hexRGB('#3a2b27')}}});
     buildBody();
@@ -1371,11 +1375,10 @@ function suitPanels(m,pos,tri,geo,edge,T,H){ const n=HUMAN.n, SI=geo.attributes.
   const waist=new Float32Array(n); for(let i=0;i<n;i++) waist[i]=arm[i]>.5?99:(pos[i*3+1]-wy)/hw;
   const neckW=sum(/^(neck|head|jaw)/);
   const edgeF=new Float32Array(n); for(let i=0;i<n;i++) edgeF[i]=neckW[i]>.05?1:m[i];   // no line along the top of the collar, only the neck-base seam
-  const pick=(...L)=>{ const o=new Float32Array(n); for(let i=0;i<n;i++){ let b=99; for(const f of L) if(Math.abs(f[i])<Math.abs(b)) b=f[i]; o[i]=b; } return o; };
-  const A=pick(sd(edgeF,1), sd(sum(/^lowerarm/)), waist, sd(sum(/^lowerleg/)));        // the cuff line sits just inside the suit edge
-  const B=pick(sd(neckW), sd(arm), sd(leg));
-  for(let i=0;i<n;i++) T[i]=A[i];
-  T.second=B; return T; }
+  // every seam keeps its own channel (8 floats per vertex): a single smooth field never changes sign except at its own seam, so no stray lines
+  const F=[sd(edgeF,1), sd(sum(/^lowerarm/)), waist, sd(sum(/^lowerleg/)), sd(neckW), sd(arm), sd(leg)];   // the cuff line sits just inside the suit edge
+  const P8=new Float32Array(n*8).fill(99); for(let i=0;i<n;i++) for(let k=0;k<F.length;k++) P8[i*8+k]=Math.max(-99,Math.min(99,F[k][i]));
+  T.fill(99); T.panels=P8; return T; }
 function suitTrim(m,pos,tri,geo){ const n=HUMAN.n, edge=[], T=new Float32Array(m.length);
   for(let t=0;t<HUMAN.eyeStart;t+=3) for(let k=0;k<3;k++){ const a=tri[t+k], b=tri[t+(k+1)%3]; if((m[a]>.5)!==(m[b]>.5)){ const f=(.5-m[a])/(m[b]-m[a]); edge.push([pos[a*3]+(pos[b*3]-pos[a*3])*f, pos[a*3+1]+(pos[b*3+1]-pos[a*3+1])*f, pos[a*3+2]+(pos[b*3+2]-pos[a*3+2])*f]); } }
   let y0=1e9,y1=-1e9; for(let i=0;i<n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); }
@@ -1427,7 +1430,9 @@ function buildBody(){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(dec(HUMAN.si,Uint8Array)),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(Float32Array.from(dec(HUMAN.sw,Uint8Array),v=>v/255),4));
   geo.computeVertexNormals();
-  const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); const tr=suitTrim(sm,pos,dec(HUMAN.tri,Uint16Array),geo); geo.setAttribute('trim',new THREE.BufferAttribute(tr,1)); geo.setAttribute('trim2',new THREE.BufferAttribute(tr.second||new Float32Array(tr.length).fill(99),1)); geo.setAttribute('suv',new THREE.BufferAttribute(suitUV(sm,pos,geo),3));
+  const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); const tr=suitTrim(sm,pos,dec(HUMAN.tri,Uint16Array),geo); geo.setAttribute('trim',new THREE.BufferAttribute(tr,1));
+  { const P8=tr.panels||new Float32Array(tr.length*8).fill(99), a=new Float32Array(tr.length*4), b=new Float32Array(tr.length*4); for(let i=0;i<tr.length;i++) for(let k=0;k<4;k++){ a[i*4+k]=P8[i*8+k]; b[i*4+k]=P8[i*8+4+k]; }
+    geo.setAttribute('seamA',new THREE.BufferAttribute(a,4)); geo.setAttribute('seamB',new THREE.BufferAttribute(b,4)); } geo.setAttribute('suv',new THREE.BufferAttribute(suitUV(sm,pos,geo),3));
   geo.addGroup(0,HUMAN.eyeStart,0); geo.addGroup(HUMAN.eyeStart,tri.length-HUMAN.eyeStart,1);
   const N=HUMAN.bones.length, hv=i=>new THREE.Vector3(H3.head[i*3],H3.head[i*3+1],H3.head[i*3+2]);
   H3.bones=HUMAN.bones.map(n=>{ const b=new THREE.Bone(); b.name=n; return b; });
