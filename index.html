@@ -202,7 +202,7 @@ body.fsOpen{overflow:hidden}
           <div class="seg2" role="group" aria-label="Preview style"><button id="v-body" aria-pressed="true">Body</button><button id="v-stick" aria-pressed="false">Stick</button></div>
           <div class="row"><button id="jointBtn" aria-pressed="true" title="Show joint handles on the body; drag one to bend that joint">Joints on</button>
           <button id="creaseBtn" aria-pressed="true" title="Ink lines at the navel and nipples, under the breasts on the female body, and along the pecs on the male body">Contours on</button>
-          <button id="suitBtn" aria-pressed="true" class="clothed" title="Clothed by default: every body wears the same skin-tight suit. Turn off to show the bare body.">Clothed: on</button><select id="suitColor" aria-label="Suit colour"></select><select id="suitPattern" aria-label="Suit pattern"></select>
+          <button id="suitBtn" aria-pressed="true" class="clothed" title="Clothed by default: every body wears the same skin-tight suit. Turn off to show the bare body.">Clothed: on</button>
           <button id="palmBtn" aria-pressed="true" title="Mark each palm with a P that can only be seen from the palm side">Palms: P on</button>
           <select id="sex" aria-label="Body"><option value="female">Female</option><option value="male">Male</option></select><button id="randPerson" title="Random sex, body, skin tone, hair style and hair colour">Random person</button></div>
         </div>
@@ -821,18 +821,14 @@ const VS = `
 #include <skinning_pars_vertex>
 uniform float outline;
 attribute float suit;
-attribute float trim;
 attribute vec4 seamA;
 attribute vec4 seamB;
-attribute vec3 suv;
 varying vec3 vN;
 varying float vSuit;
-varying float vTrim;
 varying vec4 vSeamA;
 varying vec4 vSeamB;
-varying vec3 vSuv;
 void main(){
-  vSuit = suit; vTrim = trim; vSeamA = seamA; vSeamB = seamB; vSuv = suv;
+  vSuit = suit; vSeamA = seamA; vSeamB = seamB;
   #include <skinbase_vertex>
   #include <beginnormal_vertex>
   #include <skinnormal_vertex>
@@ -855,11 +851,8 @@ uniform vec3 trimCol[2];
 uniform vec3 seamCol;
 varying vec3 vN;
 varying float vSuit;
-varying float vTrim;
 varying vec4 vSeamA;
 varying vec4 vSeamB;
-varying vec3 vSuv;
-uniform int suitPat;
 void main(){
   float d = dot(normalize(vN), normalize(lightDir));
   vec3 c;
@@ -875,16 +868,9 @@ void main(){
     if(mode == 1 && d > 0.9) c = ramp[8];
     if(suited) c = d > edge ? suitCol[1] : suitCol[0];
   }
-  bool yellow = vTrim > 0.0;
-  if(suitPat == 2){ vec4 a = abs(vSeamA), b = abs(vSeamB);
-    yellow = min(min(a.x,a.y),min(a.z,a.w)) < 1.0 || min(min(b.x,b.y),b.z) < 1.0; }
-  if(suitPat == 1 && length(vSuv.xy) > 0.9){   // short vectors mean a triangle spans two limbs: leave those plain
-    // interlocking shapes: zigzag-edged bands that wrap each limb and the torso, so yellow and navy teeth mesh into each other
-    float turn = atan(vSuv.y, vSuv.x) / 6.2831853;
-    float zig = abs(fract(turn * 4.0) - 0.5) * 2.0;
-    float band = fract(vSuv.z * 4.2 + zig * 0.4);
-    if(band < 0.26) yellow = true;
-  }
+  // panel lines: yellow seams at the neck base, armholes, elbows, waist, leg openings, knees, wrists and ankles
+  vec4 sa = abs(vSeamA), sb = abs(vSeamB);
+  bool yellow = min(min(sa.x,sa.y),min(sa.z,sa.w)) < 1.0 || min(min(sb.x,sb.y),sb.z) < 1.0;
   if(suited && yellow){ // yellow trim bands at the collar, wrists and ankles, shaded the same way
     c = (mode == 2 ? mix(trimCol[0], trimCol[1], clamp(d*0.5+0.5,0.0,1.0)) : (d > edge ? trimCol[1] : trimCol[0]));
   }
@@ -1333,7 +1319,7 @@ function initBody(){
     H3.renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
     H3.scene=new THREE.Scene(); H3.camera=new THREE.PerspectiveCamera(28,4/5,1,400);
     H3.pivot=new THREE.Group(); H3.scene.add(H3.pivot);
-    skinMat=new THREE.ShaderMaterial({extensions:{derivatives:true}, vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, suitPat:{value:0}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
+    skinMat=new THREE.ShaderMaterial({extensions:{derivatives:true}, vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
     eyeMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, uniforms:{outline:{value:0}, color:{value:hexRGB('#4a3b35')}}});
     lineMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, side:THREE.BackSide, uniforms:{outline:{value:.035}, color:{value:hexRGB('#3a2b27')}}});
     buildBody();
@@ -1343,9 +1329,7 @@ function initBody(){
 }
 // ---------------- bodysuit: one outfit for every body — a skin-tight one-piece with yellow trim at the collar, wrists and ankles, painted onto the skin so it fits every shape and pose ----------------
 // covers the torso, arms to the wrists and legs to the ankles; head, upper neck, hands and feet stay bare
-const SUIT={on:true, color:'#1f2f4a', trim:'#e8b923', pattern:'panels'};
-const SUIT_PATTERNS=[['panels','Panel lines'],['cuffs','Cuffs and collar'],['interlock','Interlocking shapes'],['belt','Cuffs and belt'],['stripes','Side stripes'],['full','Stripes, belt and yoke']];
-const SUIT_COLORS=[['#1f2f4a','Navy'],['#25282d','Black'],['#40454c','Charcoal'],['#1f5560','Teal'],['#7a2228','Red'],['#a7aeb7','Silver']];
+const SUIT={on:true, color:'#1f2f4a', trim:'#e8b923'};   // the one outfit: navy with yellow panel lines
 const suitBone=nm=>/^(root|spine|neck01|clavicle|shoulder|upperarm|lowerarm|breast|pelvis|upperleg|lowerleg)/.test(nm);
 function suitMask(geo,nv){ const SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight, m=new Float32Array(nv), keep=HUMAN.bones.map(suitBone);
   for(let i=0;i<Math.min(nv,HUMAN.n);i++){ let w=0; const ix=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], ws=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)]; for(let k=0;k<4;k++) if(keep[ix[k]]) w+=ws[k]; m[i]=w; }
@@ -1355,7 +1339,7 @@ function suitMask(geo,nv){ const SI=geo.attributes.skinIndex, SW=geo.attributes.
 // Each seam is where the body's skin weights hand over from one part to the next (or a level line for the waist), so it fits every build and pose.
 // Per vertex we store (field - 0.5) / |gradient|: a smooth signed distance that interpolates exactly across triangles, so lines can be thinner than the mesh.
 // Seams that sit close together go in different channels (A and B) so they never fight over a vertex.
-function suitPanels(m,pos,tri,geo,edge,T,H){ const n=HUMAN.n, SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
+function suitPanels(m,pos,tri,geo,H){ const n=HUMAN.n, SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
   const sum=re=>{ const f=new Float32Array(n), hit=HUMAN.bones.map(nm=>re.test(nm)); for(let i=0;i<n;i++){ let w=0; for(let k=0;k<4;k++){ const b=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; if(hit[b]) w+=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; } f[i]=w; } return f; };
   const hw=H*.0045;   // half the line width: a seam about 1.5 cm wide on an adult
   // smooth a weight field over the mesh so its 0.5 line is one clean curve instead of a dotted band where weights hover near half
@@ -1378,48 +1362,10 @@ function suitPanels(m,pos,tri,geo,edge,T,H){ const n=HUMAN.n, SI=geo.attributes.
   // every seam keeps its own channel (8 floats per vertex): a single smooth field never changes sign except at its own seam, so no stray lines
   const F=[sd(edgeF,1), sd(sum(/^lowerarm/)), waist, sd(sum(/^lowerleg/)), sd(neckW), sd(arm), sd(leg)];   // the cuff line sits just inside the suit edge
   const P8=new Float32Array(n*8).fill(99); for(let i=0;i<n;i++) for(let k=0;k<F.length;k++) P8[i*8+k]=Math.max(-99,Math.min(99,F[k][i]));
-  T.fill(99); T.panels=P8; return T; }
-function suitTrim(m,pos,tri,geo){ const n=HUMAN.n, edge=[], T=new Float32Array(m.length);
-  for(let t=0;t<HUMAN.eyeStart;t+=3) for(let k=0;k<3;k++){ const a=tri[t+k], b=tri[t+(k+1)%3]; if((m[a]>.5)!==(m[b]>.5)){ const f=(.5-m[a])/(m[b]-m[a]); edge.push([pos[a*3]+(pos[b*3]-pos[a*3])*f, pos[a*3+1]+(pos[b*3+1]-pos[a*3+1])*f, pos[a*3+2]+(pos[b*3+2]-pos[a*3+2])*f]); } }
-  let y0=1e9,y1=-1e9; for(let i=0;i<n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); }
-  const w=(y1-y0)*.016;   // about 2.5–3 cm on an adult
-  // T holds how far inside a yellow area each vertex is (>0 inside); the shader cuts at 0, so edges run smoothly across triangles
-  T.fill(-1);
-  if(SUIT.pattern==='panels') return suitPanels(m,pos,tri,geo,edge,T,y1-y0);
-  for(let i=0;i<n;i++){ const x=pos[i*3], y=pos[i*3+1], z=pos[i*3+2]; let best=1e9;
-    for(const e of edge){ const dx=x-e[0], dy=y-e[1], dz=z-e[2]; const d=dx*dx+dy*dy+dz*dz; if(d<best) best=d; }
-    T[i]=Math.max(-1,(w-Math.sqrt(best))/w); }
-  // extra patterns, all drawn from the body's own shape so they fit every build
-  const P=SUIT.pattern, N=geo.attributes.normal.array, H=y1-y0, SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
-  const armW=i=>{ let w=0; for(let k=0;k<4;k++){ const nm=HUMAN.bones[[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]]; if(/^(upperarm|lowerarm|shoulder)/.test(nm)) w+=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; } return w; };
-  let wy=0; const wl=HUMAN.loops['waist-circ']; for(const i of wl) wy+=pos[i*3+1]; wy/=wl.length;
-  // side stripes: for each bone, height slice and side, find the mid-depth of the limb's cross-section and paint a strip along it on the outer half
-  const REG=HUMAN.bones.map(nm=>/^upperarm/.test(nm)?1:/^lowerarm/.test(nm)?2:/^upperleg/.test(nm)?3:/^lowerleg/.test(nm)?4:/^(foot|toe|wrist|finger|thumb|metacarpal)/.test(nm)?9:0);   // 0 torso
-  const dom=new Int16Array(n), bin=i=>Math.floor((pos[i*3+1]-y0)/(H*.012)), key=i=>REG[dom[i]]+'|'+bin(i)+'|'+(pos[i*3]>0?1:0), S=new Map();
-  if(P==='stripes'||P==='full') for(let i=0;i<n;i++){ if(m[i]<=.5) continue; let bw=0; for(let k=0;k<4;k++){ const w=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; if(w>bw){ bw=w; dom[i]=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; } }
-    const k=key(i); let e=S.get(k); if(!e) S.set(k,e={z0:1e9,z1:-1e9,x0:1e9,x1:-1e9}); const z=pos[i*3+2], ax=Math.abs(pos[i*3]); e.z0=Math.min(e.z0,z); e.z1=Math.max(e.z1,z); e.x0=Math.min(e.x0,ax); e.x1=Math.max(e.x1,ax); }
-  // smooth each strip's centre line over neighbouring slices so it runs straight instead of wobbling
-  const ZM=new Map(); for(const [k,e] of S){ const [r,b,sd]=k.split('|').map(Number); let zs=0, xs=0, c=0;
-    for(let d=-3;d<=3;d++){ const f=S.get(r+'|'+(b+d)+'|'+sd); if(f){ zs+=(f.z0+f.z1)/2; xs+=(f.x0+f.x1)/2; c++; } } ZM.set(k,[zs/c, xs/c]); }
-  for(let i=0;i<n;i++){ if(m[i]<=.5) continue; const y=pos[i*3+1], arm=armW(i)>.5;
-    if((P==='belt'||P==='full') && !arm) T[i]=Math.max(T[i],(w*.75-Math.abs(y-wy))/(w*.75));     // belt
-    if(P==='full' && !arm) T[i]=Math.max(T[i],(y-(y0+H*.775))/w);                            // yoke across the upper chest and back
-    if(P==='stripes'||P==='full'){ const e=ZM.get(key(i)); if(e && REG[dom[i]]!==9){ const [zm,xm]=e; if(Math.abs(pos[i*3])>=xm) T[i]=Math.max(T[i],(w*.45-Math.abs(pos[i*3+2]-zm))/(w*.45)); } }
-  }
-  return T; }
-// surface coordinates for wrap-around patterns: direction around each limb (or the torso) from its own centre line, plus height
-function suitUV(m,pos,geo){ const n=HUMAN.n, U=new Float32Array(m.length*3), SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
-  const REG=HUMAN.bones.map(nm=>/^upperarm/.test(nm)?1:/^lowerarm/.test(nm)?2:/^upperleg/.test(nm)?3:/^lowerleg/.test(nm)?4:/^(foot|toe|wrist|finger|thumb|metacarpal|head|jaw|eye|neck0[23])/.test(nm)?9:0);
-  let y0=1e9,y1=-1e9; for(let i=0;i<n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); } const H=y1-y0;
-  const reg=new Int8Array(n), C=new Map(), bin=i=>Math.floor((pos[i*3+1]-y0)/(H*.012)), key=i=>reg[i]+'|'+bin(i)+'|'+(reg[i]&&pos[i*3]>0?1:0);
-  for(let i=0;i<n;i++){ let bw=0, b=0; for(let k=0;k<4;k++){ const w=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; if(w>bw){ bw=w; b=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; } } reg[i]=REG[b];
-    if(m[i]<=.5||reg[i]===9) continue; const k=key(i); let e=C.get(k); if(!e) C.set(k,e={x:0,z:0,c:0}); e.x+=pos[i*3]; e.z+=pos[i*3+2]; e.c++; }
-  const M=new Map(); for(const k of C.keys()){ const [r,b,sd]=k.split('|').map(Number); let x=0,z=0,c=0; for(let d=-3;d<=3;d++){ const f=C.get(r+'|'+(b+d)+'|'+sd); if(f){ x+=f.x/f.c; z+=f.z/f.c; c++; } } M.set(k,[x/c, z/c]); }
-  for(let i=0;i<n;i++){ if(m[i]<=.5||reg[i]===9) continue; const c=M.get(key(i)); if(!c) continue; let dx=pos[i*3]-c[0], dz=pos[i*3+2]-c[1]; const l=Math.hypot(dx,dz)||1;
-    U[i*3]=dx/l; U[i*3+1]=dz/l; U[i*3+2]=(pos[i*3+1]-y0)/H*(reg[i]?1.6:1); }   // limbs get slightly tighter bands than the torso
-  return U; }
+  return P8; }
+function suitSeams(m,pos,tri,geo){ let y0=1e9,y1=-1e9; for(let i=0;i<HUMAN.n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); } return suitPanels(m,pos,tri,geo,y1-y0); }
 function suitUniforms(){ if(!skinMat) return; const u=skinMat.uniforms, b=SUIT.color;
-  u.suitOn.value=SUIT.on?1:0; u.suitPat.value=SUIT.pattern==='interlock'?1:SUIT.pattern==='panels'?2:0; u.suitCol.value=[deepen(b,.55),b,mixHex(b,'#ffffff',.18)].map(hexRGB); u.trimCol.value=[deepen(SUIT.trim,.5),SUIT.trim].map(hexRGB); u.seamCol.value=hexRGB(deepen(b,.8)); }
+  u.suitOn.value=SUIT.on?1:0; u.suitCol.value=[deepen(b,.55),b,mixHex(b,'#ffffff',.18)].map(hexRGB); u.trimCol.value=[deepen(SUIT.trim,.5),SUIT.trim].map(hexRGB); u.seamCol.value=hexRGB(deepen(b,.8)); }
 const mixHex=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
 function buildBody(){
   if(H3.mesh){ H3.pivot.remove(H3.mesh); H3.pivot.remove(H3.outline); H3.mesh.geometry.dispose(); }
@@ -1430,9 +1376,9 @@ function buildBody(){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(dec(HUMAN.si,Uint8Array)),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(Float32Array.from(dec(HUMAN.sw,Uint8Array),v=>v/255),4));
   geo.computeVertexNormals();
-  const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); const tr=suitTrim(sm,pos,dec(HUMAN.tri,Uint16Array),geo); geo.setAttribute('trim',new THREE.BufferAttribute(tr,1));
-  { const P8=tr.panels||new Float32Array(tr.length*8).fill(99), a=new Float32Array(tr.length*4), b=new Float32Array(tr.length*4); for(let i=0;i<tr.length;i++) for(let k=0;k<4;k++){ a[i*4+k]=P8[i*8+k]; b[i*4+k]=P8[i*8+4+k]; }
-    geo.setAttribute('seamA',new THREE.BufferAttribute(a,4)); geo.setAttribute('seamB',new THREE.BufferAttribute(b,4)); } geo.setAttribute('suv',new THREE.BufferAttribute(suitUV(sm,pos,geo),3));
+  const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); { const P8=suitSeams(sm,pos,dec(HUMAN.tri,Uint16Array),geo), nv=sm.length, a=new Float32Array(nv*4).fill(99), b=new Float32Array(nv*4).fill(99);
+    for(let i=0;i<HUMAN.n;i++) for(let k=0;k<4;k++){ a[i*4+k]=P8[i*8+k]; b[i*4+k]=P8[i*8+4+k]; }
+    geo.setAttribute('seamA',new THREE.BufferAttribute(a,4)); geo.setAttribute('seamB',new THREE.BufferAttribute(b,4)); }
   geo.addGroup(0,HUMAN.eyeStart,0); geo.addGroup(HUMAN.eyeStart,tri.length-HUMAN.eyeStart,1);
   const N=HUMAN.bones.length, hv=i=>new THREE.Vector3(H3.head[i*3],H3.head[i*3+1],H3.head[i*3+2]);
   H3.bones=HUMAN.bones.map(n=>{ const b=new THREE.Bone(); b.name=n; return b; });
@@ -2116,14 +2062,8 @@ $('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent ba
   cv.toBlob(b=>{ PH.on=was; H3.renderer.setPixelRatio(pr); renderBody(); if(b){ save(b, `${H3.sex}-pose-reference-${W}x${Hh}.png`, 'image/png'); } });
 };
 $('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
-for(const [v,t] of SUIT_COLORS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('suitColor').append(o); }
-$('suitColor').value=SUIT.color;
-for(const [v,t] of SUIT_PATTERNS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('suitPattern').append(o); }
-$('suitPattern').value=SUIT.pattern;
-$('suitPattern').onchange=()=>{ SUIT.pattern=$('suitPattern').value; suitUniforms(); if(H3.ok) buildBody(); drawPv(); };
-$('suitColor').onchange=()=>{ SUIT.color=$('suitColor').value; suitUniforms(); drawPv(); };
 // clothed is the default; one flag drives both buttons (side panel and full-screen bar)
-const setClothed=on=>{ SUIT.on=on; for(const id of ['suitBtn','fsBSuit']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Clothed: '+(on?'on':'off'); } $('suitColor').disabled=$('suitPattern').disabled=!on; suitUniforms(); if(H3.ok){ buildBody(); } drawPv(); };
+const setClothed=on=>{ SUIT.on=on; for(const id of ['suitBtn','fsBSuit']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Clothed: '+(on?'on':'off'); } suitUniforms(); if(H3.ok){ buildBody(); } drawPv(); };
 $('suitBtn').onclick=()=>setClothed(!SUIT.on); $('fsBSuit').onclick=()=>setClothed(!SUIT.on);
 $('palmBtn').onclick=()=>{ H3.palms=!H3.palms; $('palmBtn').setAttribute('aria-pressed',H3.palms); $('palmBtn').textContent='Palms: P '+(H3.palms?'on':'off'); (H3.palmMarks||[]).forEach(m=>m.visible=H3.palms); drawPv(); };
 $('palBtn').onclick=()=>$('palFile').click();
