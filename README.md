@@ -18,6 +18,7 @@ index.html                         the whole app
 models/
   pose_landmarker_full.task        MediaPipe body model
   hand_landmarker.task             MediaPipe hand model
+  face_landmarker.task             MediaPipe face model, for face expressions (download it, see below)
   vision_wasm_internal.wasm        MediaPipe engine (tasks-vision 0.10.14)
   instanthmr-small.onnx.gz.part0   InstantHMR small network, split in two parts
   instanthmr-small.onnx.gz.part1     (each under GitHub's 25 MB upload limit)
@@ -46,6 +47,8 @@ The page also loads three.js, the MediaPipe script and ONNX Runtime Web from the
 - [MediaPipe](https://ai.google.dev/edge/mediapipe) pose and hand models and engine — Apache 2.0, Google.
 - [InstantHMR](https://github.com/mohamdev/InstantHMR) network weights and `mhr-body.onnx` — **SAM License** (Meta), full text in `models/LICENSE-SAM.txt`. The small network is for **non-commercial use only**, and the licence forbids military, weapons, nuclear and espionage uses. The MHR body model itself is Apache 2.0 (Meta).
 - [three.js](https://threejs.org/) r150 and [ONNX Runtime Web](https://onnxruntime.ai/) — MIT.
+- Face expression: **Detect face** (and Detect pose) reads the face in the photo with MediaPipe's face landmarker (smile, frown, open mouth, pucker, raised or lowered brows, wide, squinting or closed eyes, gaze) and puts it on the 3D body using MakeHuman's face pose units (CC0). The Face expression sliders in the 3D panel fine-tune it, and Neutral resets it.
+  The face model isn't in this repo: download `face_landmarker.task` from Google (https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task, Apache 2.0) and put it in `models/`. Without it the sliders still work.
 - Shading: two-tone, two-tone with highlight, all 9 ramp steps, or smooth with many shades (easiest for tracing faces and hands: skin and hair in greyscale, the suit in shades of its own colour).
 - Clothed by default: every body wears the same outfit, a skin-tight navy suit (neck to wrists and ankles) with yellow panel lines at the neck base, armholes, elbows, waist, leg openings, knees, wrists and ankles. It's painted onto the body so it fits every shape and pose. The Clothed button (also in full screen) turns it off for the bare body.
 - Hair: the plain styles are generated from the body's scalp. The ✦ styles are converted from the MakeHuman community [Hair 01 asset pack](http://www.makehumancommunity.org/), listed there as CC0. Authors: MargaretToigo (the six bobs), Cortu (long with straight bangs), culturalibre (short side part; short textured, after an original by swift502), littleright (bob cut), o4saken with edits by punkduck (long, side-swept), Elvaerwyn (the three braids, after MakeHuman Braid 01; Spiky quiff, from the [Hair 02 pack](https://static.makehumancommunity.org/assets/assetpacks/hair02.html), CC-BY) and RehmanPolanski (bun, after MakeHuman Ponytail 01). The men's short crop, classic short, short taper, side-swept fringe, long straight and low ponytail are MakeHuman's own hair from the [system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (CC0); some were re-fitted to the body from MakeHuman's base mesh (CC0). Thank you all.
