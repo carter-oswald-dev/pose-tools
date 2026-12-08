@@ -217,7 +217,7 @@ body.fsOpen{overflow:hidden}
         </div>
         <div class="row" style="justify-content:space-between">
           <label for="shade">Shading</label>
-          <select id="shade"><option value="0">Two-tone</option><option value="1">Two-tone + highlight</option><option value="2">All 9 ramp steps</option></select>
+          <select id="shade"><option value="0">Two-tone</option><option value="1">Two-tone + highlight</option><option value="2">All 9 ramp steps</option><option value="3">Smooth, many shades (for tracing)</option></select>
         </div>
         <div id="toonCtl">
           <label for="edge">Shadow amount <span class="val" id="edgeV">55%</span></label>
@@ -857,6 +857,7 @@ void main(){
   float d = dot(normalize(vN), normalize(lightDir));
   vec3 c;
   bool suited = suitOn > 0.5 && vSuit > 0.5;
+  vec3 alb = suited ? suitCol[1] : ramp[4];   // the lit colour of whatever this pixel is, for greyscale
   if(mode == 2){
     float f = clamp(d*0.5+0.5, 0.0, 0.9999);
     int i = int(floor(f*9.0));
@@ -873,8 +874,20 @@ void main(){
   bool yellow = min(min(sa.x,sa.y),min(sa.z,sa.w)) < 1.0 || min(min(sb.x,sb.y),sb.z) < 1.0;
   if(suited && yellow){ // yellow trim bands at the collar, wrists and ankles, shaded the same way
     c = (mode == 2 ? mix(trimCol[0], trimCol[1], clamp(d*0.5+0.5,0.0,1.0)) : (d > edge ? trimCol[1] : trimCol[0]));
+    alb = trimCol[1];
   }
-  if(suitOn > 0.5 && abs(vSuit - 0.5) < 0.025) c = seamCol;   // the suit's edge at the neck, wrists and ankles
+  if(mode == 3){ // smooth shading for tracing: a continuous light falloff so faces, fingers and muscles read clearly
+    float sh = pow(clamp(d*0.5+0.5, 0.0, 1.0), 1.25);
+    if(suited){ // the suit keeps its own colour, in many shades of it, so clothed still looks clothed
+      vec3 top = yellow ? trimCol[1] : mix(suitCol[1], suitCol[2], 0.6);
+      vec3 low = yellow ? trimCol[0]*0.6 : suitCol[0]*0.45;
+      c = mix(low, top, sh);
+    } else { // bare skin and hair in greyscale
+      float l = dot(alb, vec3(0.299, 0.587, 0.114));
+      c = vec3((0.10 + 0.90*sh) * (0.58 + 0.42*l));
+    }
+  }
+  if(suitOn > 0.5 && abs(vSuit - 0.5) < 0.025) c = mode == 3 ? vec3(0.25) : seamCol;   // the suit's edge at the neck, wrists and ankles
   gl_FragColor = vec4(c, 1.0);
 }`;
 const FS_FLAT = `uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }`;
@@ -1573,7 +1586,7 @@ function updateCreases(){
   }
   CR.obj.geometry.setAttribute('position',new THREE.BufferAttribute(out,3));
   if(CR.bandObj&&CR.bands?.length){ // shadow bands, in the body's own shadow colour so they read as part of the cel shading
-    const sc=deepen(H3.skin[0],Math.min(1,(H3.shade===2?0:H3.deep)+.5)); CR.bandObj.material.color.setRGB(parseInt(sc.slice(1,3),16)/255,parseInt(sc.slice(3,5),16)/255,parseInt(sc.slice(5,7),16)/255);
+    let sc=deepen(H3.skin[0],Math.min(1,(H3.shade>=2?0:H3.deep)+.5)); if(H3.shade===3){ const g=Math.round(255*.35).toString(16).padStart(2,'0'); sc='#'+g+g+g; } CR.bandObj.material.color.setRGB(parseInt(sc.slice(1,3),16)/255,parseInt(sc.slice(3,5),16)/255,parseInt(sc.slice(5,7),16)/255);
     const tri=[]; const lift=v=>v.addScaledVector(cam.clone().sub(v).normalize(),.012);
     for(const rows of CR.bands) for(let k=1;k<rows.length;k++){ const [a0,a1]=rows[k-1], [b0,b1]=rows[k]; if(!a0||!a1||!b0||!b1) continue;
       const A0=lift(pt(a0)),A1=lift(pt(a1)),B0=lift(pt(b0)),B1=lift(pt(b1)); tri.push(A0,A1,B1,A0,B1,B0); }
@@ -2087,7 +2100,7 @@ function deepen(hex,k){
   return '#'+[4.0767416621*l2-3.3077115913*m2+.2309699292*q2, -1.2684380046*l2+2.6097574011*m2-.3413193965*q2, -.0041960863*l2-.7034186147*m2+1.7076127212*q2].map(v=>_l2s(v).toString(16).padStart(2,'0')).join('');
 }
 function shadeUniforms(){ if(!skinMat) return; const u=skinMat.uniforms; u.mode.value=H3.shade; u.edge.value=H3.edge; u.shadowCol.value=hexRGB(deepen(H3.skin[0],H3.deep)); u.ramp.value=H3.skin.map(hexRGB); try{ hairUniforms(); }catch(e){} }
-$('shade').onchange=e=>{ H3.shade=+e.target.value; $('toonCtl').hidden=H3.shade===2; shadeUniforms(); drawPv(); };
+$('shade').onchange=e=>{ H3.shade=+e.target.value; $('toonCtl').hidden=H3.shade>=2; shadeUniforms(); drawPv(); };
 $('edge').oninput=e=>{ const v=+e.target.value; $('edgeV').textContent=v+'%'; H3.edge=-.7+1.6*v/100; shadeUniforms(); drawPv(); };
 $('deep').oninput=e=>{ const v=+e.target.value; $('deepV').textContent=v+'%'; H3.deep=v/100; shadeUniforms(); drawPv(); };
 const TONES = [{"name": "Fair (Skin Map ramp)", "ramp": ["#F0D6C9", "#F4DCCE", "#F8E1D3", "#FBE7D9", "#FFECDE", "#FFF0E4", "#FFF4EA", "#FFF8F1", "#FFFCF8"]}, {"name": "Albinism (palest)", "ramp": ["#EDDAD5", "#F0DFDA", "#F4E4DF", "#F7EAE5", "#FBEFEA", "#FCF2ED", "#FEF5F0", "#FFF8F3", "#FFFAF6"]}, {"name": "Monk 1 (lightest)", "ramp": ["#E8D8CD", "#EBDDD2", "#EFE2D8", "#F2E8DE", "#F6EDE4", "#F8F0E8", "#FAF4EC", "#FCF7F0", "#FEFAF4"]}, {"name": "Monk 2", "ramp": ["#E5D1C3", "#E9D6C9", "#ECDCCF", "#EFE2D5", "#F3E7DB", "#F5EBDF", "#F7EEE4", "#F8F2E8", "#FAF5ED"]}, {"name": "Monk 3", "ramp": ["#ECD3B4", "#EED9BA", "#F1DFC2", "#F4E4C9", "#F7EAD0", "#F8EED6", "#F9F1DC", "#FAF5E2", "#FCF8E8"]}, {"name": "Monk 4", "ramp": ["#DFC29B", "#E2C8A3", "#E4CEAA", "#E7D4B2", "#EADABA", "#EBDEC1", "#ECE3C8", "#EEE7CF", "#EFEBD6"]}, {"name": "Monk 5", "ramp": ["#CCA174", "#CFA87C", "#D1AF85", "#D4B68D", "#D7BD96", "#D8C39F", "#D9C8A7", "#DBCEB0", "#DDD3B9"]}, {"name": "Monk 6", "ramp": ["#915D30", "#956639", "#986E43", "#9C764C", "#A07E56", "#A4865F", "#A78D68", "#AB9571", "#AF9D7A"]}, {"name": "Monk 7", "ramp": ["#6E3A22", "#73432A", "#784B32", "#7D543A", "#825C43", "#87654B", "#8D6D54", "#92765D", "#977E66"]}, {"name": "Monk 8", "ramp": ["#482017", "#4E281E", "#543025", "#5A392C", "#604134", "#69493A", "#725141", "#7B5948", "#84614E"]}, {"name": "Monk 9", "ramp": ["#21130C", "#271B13", "#2D221A", "#342922", "#3A312A", "#433931", "#4C4238", "#564A40", "#5F5347"]}, {"name": "Monk 10 (deepest)", "ramp": ["#100804", "#160E0A", "#1C1511", "#221D18", "#292420", "#322C27", "#3C352F", "#453E37", "#4F473E"]}];
