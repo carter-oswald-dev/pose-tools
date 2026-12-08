@@ -53,6 +53,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visib
 .seg2 button{border:0;border-radius:0;padding:6px 8px;font-size:.82rem}
 .seg2 button+button{border-left:1px solid var(--line)}
 .seg2 button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+button.clothed[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 #pv{display:block;width:100%;aspect-ratio:4/5;max-width:100%;background:var(--stage);border-radius:4px;cursor:grab;touch-action:none}
 .status{font:400 .82rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
@@ -201,10 +202,11 @@ body.fsOpen{overflow:hidden}
           <div class="seg2" role="group" aria-label="Preview style"><button id="v-body" aria-pressed="true">Body</button><button id="v-stick" aria-pressed="false">Stick</button></div>
           <div class="row"><button id="jointBtn" aria-pressed="true" title="Show joint handles on the body; drag one to bend that joint">Joints on</button>
           <button id="creaseBtn" aria-pressed="true" title="Ink lines at the navel and nipples, under the breasts on the female body, and along the pecs on the male body">Contours on</button>
+          <button id="suitBtn" aria-pressed="true" class="clothed" title="Clothed by default: every body wears the same skin-tight suit. Turn off to show the bare body.">Clothed: on</button><select id="suitColor" aria-label="Suit colour"></select><select id="suitPattern" aria-label="Suit pattern"></select>
           <button id="palmBtn" aria-pressed="true" title="Mark each palm with a P that can only be seen from the palm side">Palms: P on</button>
           <select id="sex" aria-label="Body"><option value="female">Female</option><option value="male">Male</option></select><button id="randPerson" title="Random sex, body, skin tone, hair style and hair colour">Random person</button></div>
         </div>
-        <div class="bodywrap" id="bodyWrap"><div class="fsbar"><button class="icon" id="fsBOut" aria-label="Zoom out">−</button><button class="icon" id="fsBFit" aria-label="Reset zoom">fit</button><button class="icon" id="fsBIn" aria-label="Zoom in">+</button><button id="fsBFront">Front</button><button id="fsBSide">Side</button><button id="fsBSave">Save image</button><button class="fsExit" id="fsBExit">Exit full screen</button></div><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
+        <div class="bodywrap" id="bodyWrap"><div class="fsbar"><button class="icon" id="fsBOut" aria-label="Zoom out">−</button><button class="icon" id="fsBFit" aria-label="Reset zoom">fit</button><button class="icon" id="fsBIn" aria-label="Zoom in">+</button><button id="fsBFront">Front</button><button id="fsBSide">Side</button><button id="fsBSuit" class="clothed" aria-pressed="true">Clothed: on</button><button id="fsBSave">Save image</button><button class="fsExit" id="fsBExit">Exit full screen</button></div><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
         <canvas id="pv" width="600" height="750" aria-label="3D stick preview of the converted pose, drag to turn" hidden></canvas>
         <div class="row" style="justify-content:space-between">
           <span class="status">Drag a joint dot to bend it; drag elsewhere to turn. Scroll or pinch to zoom; right-drag, Shift-drag or two fingers to pan.</span>
@@ -818,8 +820,17 @@ const VS = `
 #include <common>
 #include <skinning_pars_vertex>
 uniform float outline;
+attribute float suit;
+attribute float trim;
+attribute float trim2;
+attribute vec3 suv;
 varying vec3 vN;
+varying float vSuit;
+varying float vTrim;
+varying float vTrim2;
+varying vec3 vSuv;
 void main(){
+  vSuit = suit; vTrim = trim; vTrim2 = trim2; vSuv = suv;
   #include <skinbase_vertex>
   #include <beginnormal_vertex>
   #include <skinnormal_vertex>
@@ -836,18 +847,44 @@ uniform vec3 lightDir;
 uniform vec3 shadowCol;
 uniform float edge;
 uniform int mode;
+uniform float suitOn;
+uniform vec3 suitCol[3];
+uniform vec3 trimCol[2];
+uniform vec3 seamCol;
 varying vec3 vN;
+varying float vSuit;
+varying float vTrim;
+varying float vTrim2;
+varying vec3 vSuv;
+uniform int suitPat;
 void main(){
   float d = dot(normalize(vN), normalize(lightDir));
   vec3 c;
+  bool suited = suitOn > 0.5 && vSuit > 0.5;
   if(mode == 2){
-    int i = int(floor(clamp(d*0.5+0.5, 0.0, 0.9999)*9.0));
+    float f = clamp(d*0.5+0.5, 0.0, 0.9999);
+    int i = int(floor(f*9.0));
     c = ramp[0];
     for(int k=0;k<9;k++){ if(k==i) c = ramp[k]; }
+    if(suited) c = mix(suitCol[0], suitCol[2], floor(f*9.0)/8.0);
   } else {
     c = d > edge ? ramp[4] : shadowCol;
     if(mode == 1 && d > 0.9) c = ramp[8];
+    if(suited) c = d > edge ? suitCol[1] : suitCol[0];
   }
+  bool yellow = vTrim > 0.0;
+  if(suitPat == 2) yellow = abs(vTrim) < 1.0 || abs(vTrim2) < 1.0;
+  if(suitPat == 1 && length(vSuv.xy) > 0.9){   // short vectors mean a triangle spans two limbs: leave those plain
+    // interlocking shapes: zigzag-edged bands that wrap each limb and the torso, so yellow and navy teeth mesh into each other
+    float turn = atan(vSuv.y, vSuv.x) / 6.2831853;
+    float zig = abs(fract(turn * 4.0) - 0.5) * 2.0;
+    float band = fract(vSuv.z * 4.2 + zig * 0.4);
+    if(band < 0.26) yellow = true;
+  }
+  if(suited && yellow){ // yellow trim bands at the collar, wrists and ankles, shaded the same way
+    c = (mode == 2 ? mix(trimCol[0], trimCol[1], clamp(d*0.5+0.5,0.0,1.0)) : (d > edge ? trimCol[1] : trimCol[0]));
+  }
+  if(suitOn > 0.5 && abs(vSuit - 0.5) < 0.025) c = seamCol;   // the suit's edge at the neck, wrists and ankles
   gl_FragColor = vec4(c, 1.0);
 }`;
 const FS_FLAT = `uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }`;
@@ -1292,14 +1329,95 @@ function initBody(){
     H3.renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
     H3.scene=new THREE.Scene(); H3.camera=new THREE.PerspectiveCamera(28,4/5,1,400);
     H3.pivot=new THREE.Group(); H3.scene.add(H3.pivot);
-    skinMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
+    skinMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, suitPat:{value:0}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
     eyeMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, uniforms:{outline:{value:0}, color:{value:hexRGB('#4a3b35')}}});
     lineMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, side:THREE.BackSide, uniforms:{outline:{value:.035}, color:{value:hexRGB('#3a2b27')}}});
     buildBody();
-    H3.ok=true; shadeUniforms();
+    H3.ok=true; shadeUniforms(); suitUniforms();
   }catch(e){ console.error(e); H3.ok=false; $('bodyNote').textContent='3D body view needs WebGL, which this browser has turned off. Showing the stick figure instead.'; }
   return H3.ok;
 }
+// ---------------- bodysuit: one outfit for every body — a skin-tight one-piece with yellow trim at the collar, wrists and ankles, painted onto the skin so it fits every shape and pose ----------------
+// covers the torso, arms to the wrists and legs to the ankles; head, upper neck, hands and feet stay bare
+const SUIT={on:true, color:'#1f2f4a', trim:'#e8b923', pattern:'panels'};
+const SUIT_PATTERNS=[['panels','Panel lines'],['cuffs','Cuffs and collar'],['interlock','Interlocking shapes'],['belt','Cuffs and belt'],['stripes','Side stripes'],['full','Stripes, belt and yoke']];
+const SUIT_COLORS=[['#1f2f4a','Navy'],['#25282d','Black'],['#40454c','Charcoal'],['#1f5560','Teal'],['#7a2228','Red'],['#a7aeb7','Silver']];
+const suitBone=nm=>/^(root|spine|neck01|clavicle|shoulder|upperarm|lowerarm|breast|pelvis|upperleg|lowerleg)/.test(nm);
+function suitMask(geo,nv){ const SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight, m=new Float32Array(nv), keep=HUMAN.bones.map(suitBone);
+  for(let i=0;i<Math.min(nv,HUMAN.n);i++){ let w=0; const ix=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], ws=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)]; for(let k=0;k<4;k++) if(keep[ix[k]]) w+=ws[k]; m[i]=w; }
+  return m; }
+// trim: an even band of the same width just inside every edge of the suit (collar, wrists, ankles)
+// panel lines: thin yellow seams that run all the way round the body: neck base, armholes, elbows, waist, leg openings, knees, plus the cuff edges.
+// Each seam is where the body's skin weights hand over from one part to the next (or a level line for the waist), so it fits every build and pose.
+// Per vertex we store (field - 0.5) / |gradient|: a smooth signed distance that interpolates exactly across triangles, so lines can be thinner than the mesh.
+// Seams that sit close together go in different channels (A and B) so they never fight over a vertex.
+function suitPanels(m,pos,tri,geo,edge,T,H){ const n=HUMAN.n, SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
+  const sum=re=>{ const f=new Float32Array(n), hit=HUMAN.bones.map(nm=>re.test(nm)); for(let i=0;i<n;i++){ let w=0; for(let k=0;k<4;k++){ const b=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; if(hit[b]) w+=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; } f[i]=w; } return f; };
+  const hw=H*.0045;   // half the line width: a seam about 1.5 cm wide on an adult
+  // smooth a weight field over the mesh so its 0.5 line is one clean curve instead of a dotted band where weights hover near half
+  const nb=Array.from({length:n},()=>[]); for(let t=0;t<HUMAN.eyeStart;t+=3) for(let k=0;k<3;k++){ const a=tri[t+k], b=tri[t+(k+1)%3]; nb[a].push(b); nb[b].push(a); }
+  const smooth=(f,it=18)=>{ let x=Float32Array.from(f); for(let r=0;r<it;r++){ const y=new Float32Array(n); for(let i=0;i<n;i++){ let s=x[i], c=1; for(const j of nb[i]){ s+=x[j]; c++; } y[i]=s/c; } x=y; } return x; };
+  const sd=(f0,off=0)=>{ const f=smooth(f0), g=new Float32Array(n*3), wsum=new Float32Array(n);
+    for(let t=0;t<HUMAN.eyeStart;t+=3){ const a=tri[t], b=tri[t+1], c=tri[t+2];
+      const e1=[pos[b*3]-pos[a*3],pos[b*3+1]-pos[a*3+1],pos[b*3+2]-pos[a*3+2]], e2=[pos[c*3]-pos[a*3],pos[c*3+1]-pos[a*3+1],pos[c*3+2]-pos[a*3+2]];
+      const nx=e1[1]*e2[2]-e1[2]*e2[1], ny=e1[2]*e2[0]-e1[0]*e2[2], nz=e1[0]*e2[1]-e1[1]*e2[0], A2=nx*nx+ny*ny+nz*nz; if(A2<1e-14) continue;
+      const df1=f[b]-f[a], df2=f[c]-f[a];
+      // gradient of a linear function on the triangle: (df1*(e2 x N) + df2*(N x e1)) / |N|^2
+      const gx=(df1*(e2[1]*nz-e2[2]*ny)+df2*(ny*e1[2]-nz*e1[1]))/A2, gy=(df1*(e2[2]*nx-e2[0]*nz)+df2*(nz*e1[0]-nx*e1[2]))/A2, gz=(df1*(e2[0]*ny-e2[1]*nx)+df2*(nx*e1[1]-ny*e1[0]))/A2;
+      const ar=Math.sqrt(A2); for(const v of [a,b,c]){ g[v*3]+=gx*ar; g[v*3+1]+=gy*ar; g[v*3+2]+=gz*ar; wsum[v]+=ar; } }
+    const out=new Float32Array(n); for(let i=0;i<n;i++){ const w=wsum[i]||1, gl=Math.hypot(g[i*3]/w,g[i*3+1]/w,g[i*3+2]/w); out[i]=Math.max(-99,Math.min(99,(f[i]-.5)/Math.max(gl,1e-4)/hw-off)); } return out; };
+  const arm=sum(/^(shoulder|upperarm|lowerarm)/), leg=sum(/^(upperleg|lowerleg)/);
+  let wy=0; const wl=HUMAN.loops['waist-circ']; for(const i of wl) wy+=pos[i*3+1]; wy/=wl.length;
+  const waist=new Float32Array(n); for(let i=0;i<n;i++) waist[i]=arm[i]>.5?99:(pos[i*3+1]-wy)/hw;
+  const neckW=sum(/^(neck|head|jaw)/);
+  const edgeF=new Float32Array(n); for(let i=0;i<n;i++) edgeF[i]=neckW[i]>.05?1:m[i];   // no line along the top of the collar, only the neck-base seam
+  const pick=(...L)=>{ const o=new Float32Array(n); for(let i=0;i<n;i++){ let b=99; for(const f of L) if(Math.abs(f[i])<Math.abs(b)) b=f[i]; o[i]=b; } return o; };
+  const A=pick(sd(edgeF,1), sd(sum(/^lowerarm/)), waist, sd(sum(/^lowerleg/)));        // the cuff line sits just inside the suit edge
+  const B=pick(sd(neckW), sd(arm), sd(leg));
+  for(let i=0;i<n;i++) T[i]=A[i];
+  T.second=B; return T; }
+function suitTrim(m,pos,tri,geo){ const n=HUMAN.n, edge=[], T=new Float32Array(m.length);
+  for(let t=0;t<HUMAN.eyeStart;t+=3) for(let k=0;k<3;k++){ const a=tri[t+k], b=tri[t+(k+1)%3]; if((m[a]>.5)!==(m[b]>.5)){ const f=(.5-m[a])/(m[b]-m[a]); edge.push([pos[a*3]+(pos[b*3]-pos[a*3])*f, pos[a*3+1]+(pos[b*3+1]-pos[a*3+1])*f, pos[a*3+2]+(pos[b*3+2]-pos[a*3+2])*f]); } }
+  let y0=1e9,y1=-1e9; for(let i=0;i<n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); }
+  const w=(y1-y0)*.016;   // about 2.5–3 cm on an adult
+  // T holds how far inside a yellow area each vertex is (>0 inside); the shader cuts at 0, so edges run smoothly across triangles
+  T.fill(-1);
+  if(SUIT.pattern==='panels') return suitPanels(m,pos,tri,geo,edge,T,y1-y0);
+  for(let i=0;i<n;i++){ const x=pos[i*3], y=pos[i*3+1], z=pos[i*3+2]; let best=1e9;
+    for(const e of edge){ const dx=x-e[0], dy=y-e[1], dz=z-e[2]; const d=dx*dx+dy*dy+dz*dz; if(d<best) best=d; }
+    T[i]=Math.max(-1,(w-Math.sqrt(best))/w); }
+  // extra patterns, all drawn from the body's own shape so they fit every build
+  const P=SUIT.pattern, N=geo.attributes.normal.array, H=y1-y0, SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
+  const armW=i=>{ let w=0; for(let k=0;k<4;k++){ const nm=HUMAN.bones[[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]]; if(/^(upperarm|lowerarm|shoulder)/.test(nm)) w+=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; } return w; };
+  let wy=0; const wl=HUMAN.loops['waist-circ']; for(const i of wl) wy+=pos[i*3+1]; wy/=wl.length;
+  // side stripes: for each bone, height slice and side, find the mid-depth of the limb's cross-section and paint a strip along it on the outer half
+  const REG=HUMAN.bones.map(nm=>/^upperarm/.test(nm)?1:/^lowerarm/.test(nm)?2:/^upperleg/.test(nm)?3:/^lowerleg/.test(nm)?4:/^(foot|toe|wrist|finger|thumb|metacarpal)/.test(nm)?9:0);   // 0 torso
+  const dom=new Int16Array(n), bin=i=>Math.floor((pos[i*3+1]-y0)/(H*.012)), key=i=>REG[dom[i]]+'|'+bin(i)+'|'+(pos[i*3]>0?1:0), S=new Map();
+  if(P==='stripes'||P==='full') for(let i=0;i<n;i++){ if(m[i]<=.5) continue; let bw=0; for(let k=0;k<4;k++){ const w=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; if(w>bw){ bw=w; dom[i]=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; } }
+    const k=key(i); let e=S.get(k); if(!e) S.set(k,e={z0:1e9,z1:-1e9,x0:1e9,x1:-1e9}); const z=pos[i*3+2], ax=Math.abs(pos[i*3]); e.z0=Math.min(e.z0,z); e.z1=Math.max(e.z1,z); e.x0=Math.min(e.x0,ax); e.x1=Math.max(e.x1,ax); }
+  // smooth each strip's centre line over neighbouring slices so it runs straight instead of wobbling
+  const ZM=new Map(); for(const [k,e] of S){ const [r,b,sd]=k.split('|').map(Number); let zs=0, xs=0, c=0;
+    for(let d=-3;d<=3;d++){ const f=S.get(r+'|'+(b+d)+'|'+sd); if(f){ zs+=(f.z0+f.z1)/2; xs+=(f.x0+f.x1)/2; c++; } } ZM.set(k,[zs/c, xs/c]); }
+  for(let i=0;i<n;i++){ if(m[i]<=.5) continue; const y=pos[i*3+1], arm=armW(i)>.5;
+    if((P==='belt'||P==='full') && !arm) T[i]=Math.max(T[i],(w*.75-Math.abs(y-wy))/(w*.75));     // belt
+    if(P==='full' && !arm) T[i]=Math.max(T[i],(y-(y0+H*.775))/w);                            // yoke across the upper chest and back
+    if(P==='stripes'||P==='full'){ const e=ZM.get(key(i)); if(e && REG[dom[i]]!==9){ const [zm,xm]=e; if(Math.abs(pos[i*3])>=xm) T[i]=Math.max(T[i],(w*.45-Math.abs(pos[i*3+2]-zm))/(w*.45)); } }
+  }
+  return T; }
+// surface coordinates for wrap-around patterns: direction around each limb (or the torso) from its own centre line, plus height
+function suitUV(m,pos,geo){ const n=HUMAN.n, U=new Float32Array(m.length*3), SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight;
+  const REG=HUMAN.bones.map(nm=>/^upperarm/.test(nm)?1:/^lowerarm/.test(nm)?2:/^upperleg/.test(nm)?3:/^lowerleg/.test(nm)?4:/^(foot|toe|wrist|finger|thumb|metacarpal|head|jaw|eye|neck0[23])/.test(nm)?9:0);
+  let y0=1e9,y1=-1e9; for(let i=0;i<n;i++){ y0=Math.min(y0,pos[i*3+1]); y1=Math.max(y1,pos[i*3+1]); } const H=y1-y0;
+  const reg=new Int8Array(n), C=new Map(), bin=i=>Math.floor((pos[i*3+1]-y0)/(H*.012)), key=i=>reg[i]+'|'+bin(i)+'|'+(reg[i]&&pos[i*3]>0?1:0);
+  for(let i=0;i<n;i++){ let bw=0, b=0; for(let k=0;k<4;k++){ const w=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)][k]; if(w>bw){ bw=w; b=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)][k]; } } reg[i]=REG[b];
+    if(m[i]<=.5||reg[i]===9) continue; const k=key(i); let e=C.get(k); if(!e) C.set(k,e={x:0,z:0,c:0}); e.x+=pos[i*3]; e.z+=pos[i*3+2]; e.c++; }
+  const M=new Map(); for(const k of C.keys()){ const [r,b,sd]=k.split('|').map(Number); let x=0,z=0,c=0; for(let d=-3;d<=3;d++){ const f=C.get(r+'|'+(b+d)+'|'+sd); if(f){ x+=f.x/f.c; z+=f.z/f.c; c++; } } M.set(k,[x/c, z/c]); }
+  for(let i=0;i<n;i++){ if(m[i]<=.5||reg[i]===9) continue; const c=M.get(key(i)); if(!c) continue; let dx=pos[i*3]-c[0], dz=pos[i*3+2]-c[1]; const l=Math.hypot(dx,dz)||1;
+    U[i*3]=dx/l; U[i*3+1]=dz/l; U[i*3+2]=(pos[i*3+1]-y0)/H*(reg[i]?1.6:1); }   // limbs get slightly tighter bands than the torso
+  return U; }
+function suitUniforms(){ if(!skinMat) return; const u=skinMat.uniforms, b=SUIT.color;
+  u.suitOn.value=SUIT.on?1:0; u.suitPat.value=SUIT.pattern==='interlock'?1:SUIT.pattern==='panels'?2:0; u.suitCol.value=[deepen(b,.55),b,mixHex(b,'#ffffff',.18)].map(hexRGB); u.trimCol.value=[deepen(SUIT.trim,.5),SUIT.trim].map(hexRGB); u.seamCol.value=hexRGB(deepen(b,.8)); }
+const mixHex=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
 function buildBody(){
   if(H3.mesh){ H3.pivot.remove(H3.mesh); H3.pivot.remove(H3.outline); H3.mesh.geometry.dispose(); }
   const pos=SH.cur.pos; H3.head=SH.cur.head; H3.tail=SH.cur.tail;
@@ -1309,6 +1427,7 @@ function buildBody(){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(dec(HUMAN.si,Uint8Array)),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(Float32Array.from(dec(HUMAN.sw,Uint8Array),v=>v/255),4));
   geo.computeVertexNormals();
+  const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); const tr=suitTrim(sm,pos,dec(HUMAN.tri,Uint16Array),geo); geo.setAttribute('trim',new THREE.BufferAttribute(tr,1)); geo.setAttribute('trim2',new THREE.BufferAttribute(tr.second||new Float32Array(tr.length).fill(99),1)); geo.setAttribute('suv',new THREE.BufferAttribute(suitUV(sm,pos,geo),3));
   geo.addGroup(0,HUMAN.eyeStart,0); geo.addGroup(HUMAN.eyeStart,tri.length-HUMAN.eyeStart,1);
   const N=HUMAN.bones.length, hv=i=>new THREE.Vector3(H3.head[i*3],H3.head[i*3+1],H3.head[i*3+2]);
   H3.bones=HUMAN.bones.map(n=>{ const b=new THREE.Bone(); b.name=n; return b; });
@@ -1394,7 +1513,7 @@ function buildCreases(pos){
   for(let i=0;i<n;i++){ if(Math.abs(pos[i*3])<.012 && pos[i*3+1]>wy-.45 && pos[i*3+1]<wy+.35) front=Math.max(front,pos[i*3+2]); }
   for(let i=0;i<n;i++){ const x=pos[i*3], y=pos[i*3+1], z=pos[i*3+2];
     if(Math.abs(x)<.012 && y>wy-.45 && y<wy+.35 && z>front-.25 && z<bz){ bz=z; best=i; } }
-  if(best>=0){ const ny=pos[best*3+1], tris=frontTris(-.3,.3,ny-.4,ny+.4);
+  if(best>=0 && !SUIT.on){ const ny=pos[best*3+1], tris=frontTris(-.3,.3,ny-.4,ny+.4);
     polyline([-1,-.5,0,.5,1].map(k=>project(.0005,ny+k*.085,tris))); }
   // --- breasts (female): smooth arc under each breast and up its inner edge, sized from the breast bone's area
   if(H3.sex==='female'){
@@ -1465,7 +1584,7 @@ function buildCreases(pos){
       const tris=frontTris(ax-.5,ax+.5,ay-.5,ay+.5), pts=[];
       // solid fill only (an ink outline swamps shapes this small); sized to the ring's former outer edge
       for(let k=0;k<28;k++){ const th=k/28*Math.PI*2; pts.push(project(ax+(rx+.019)*Math.cos(th), ay+(ry+.019)*Math.sin(th), tris)); }
-      const ctr=project(ax,ay,tris); if(ctr&&pts.every(Boolean)) CR.fills.push([ctr,pts]);
+      const ctr=project(ax,ay,tris); if(ctr&&pts.every(Boolean)&&!SUIT.on) CR.fills.push([ctr,pts]);
     }
   }
   if(CR.obj){ CR.obj.removeFromParent(); CR.obj.geometry.dispose(); }
@@ -1992,6 +2111,15 @@ $('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent ba
   cv.toBlob(b=>{ PH.on=was; H3.renderer.setPixelRatio(pr); renderBody(); if(b){ save(b, `${H3.sex}-pose-reference-${W}x${Hh}.png`, 'image/png'); } });
 };
 $('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
+for(const [v,t] of SUIT_COLORS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('suitColor').append(o); }
+$('suitColor').value=SUIT.color;
+for(const [v,t] of SUIT_PATTERNS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('suitPattern').append(o); }
+$('suitPattern').value=SUIT.pattern;
+$('suitPattern').onchange=()=>{ SUIT.pattern=$('suitPattern').value; suitUniforms(); if(H3.ok) buildBody(); drawPv(); };
+$('suitColor').onchange=()=>{ SUIT.color=$('suitColor').value; suitUniforms(); drawPv(); };
+// clothed is the default; one flag drives both buttons (side panel and full-screen bar)
+const setClothed=on=>{ SUIT.on=on; for(const id of ['suitBtn','fsBSuit']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Clothed: '+(on?'on':'off'); } $('suitColor').disabled=$('suitPattern').disabled=!on; suitUniforms(); if(H3.ok){ buildBody(); } drawPv(); };
+$('suitBtn').onclick=()=>setClothed(!SUIT.on); $('fsBSuit').onclick=()=>setClothed(!SUIT.on);
 $('palmBtn').onclick=()=>{ H3.palms=!H3.palms; $('palmBtn').setAttribute('aria-pressed',H3.palms); $('palmBtn').textContent='Palms: P '+(H3.palms?'on':'off'); (H3.palmMarks||[]).forEach(m=>m.visible=H3.palms); drawPv(); };
 $('palBtn').onclick=()=>$('palFile').click();
 $('palFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader();
