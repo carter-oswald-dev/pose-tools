@@ -160,8 +160,13 @@ body.fsOpen{overflow:hidden}
         <div class="legend"><span><i class="sw" style="background:var(--left)"></i>Figure's left</span><span><i class="sw" style="background:var(--right)"></i>Figure's right</span><span><i class="sw" style="background:var(--sel)"></i>Selected</span></div>
         <div class="row">
           <label class="check"><input type="checkbox" id="showHands" checked> Edit fingers</label>
+          <label class="check" title="Open a separate close-up of the face with its own points: drag them to correct the brows, eyes and mouth"><input type="checkbox" id="showFace"> Edit face</label>
           <label class="check"><input type="checkbox" id="dim" checked> Fade drawing</label>
         </div>
+      </div>
+      <div id="faceEdBox" hidden>
+        <div class="row" style="justify-content:space-between"><strong style="font-size:14px">Face points</strong><span class="status">Drag a point that landed off; the 3D face follows. Scroll to zoom, drag empty space to pan.</span></div>
+        <div class="stagewrap"><canvas id="faceEd" aria-label="Close-up of the face with draggable face points" style="display:block;width:100%;height:min(46vh,420px);cursor:crosshair"></canvas></div>
       </div>
       <div class="status" id="status" role="status">Drag the dots onto the figure, or open a drawing and press Detect pose. Scroll or use + / − to zoom; drag empty space to pan.</div>
     </section>
@@ -495,7 +500,7 @@ async function detect(){
     if(!pr.landmarks?.length){ status('No figure found in this drawing. Drag the dots onto it by hand instead; the depth tools still work.','bad'); return; }
     const hands = (hr.landmarks||[]).map((lm,i)=>({lm, wl:hr.worldLandmarks?.[i]}));
     const nh = applyDetection(pr.landmarks[0], pr.worldLandmarks?.[0], hands);
-    let faceNote=''; try{ if(!models.face) models.face=await siteFile('models/face_landmarker.task'); if(models.face){ mp.face ??= await create(mp.m.FaceLandmarker, models.face, {numFaces:1, outputFaceBlendshapes:true}); const fr=mp.face.detect(st.imgCanvas); if(fr.faceBlendshapes?.length){ setFaceFromBlendshapes(fr.faceBlendshapes[0].categories); faceNote=`, face: ${$('faceSum').textContent}`; } } }catch(e){ console.warn('face',e); }
+    let faceNote=''; try{ if(!models.face) models.face=await siteFile('models/face_landmarker.task'); if(models.face){ mp.face ??= await create(mp.m.FaceLandmarker, models.face, {numFaces:1, outputFaceBlendshapes:true}); const fr=mp.face.detect(st.imgCanvas); if(fr.faceBlendshapes?.length){ setFaceFromBlendshapes(fr.faceBlendshapes[0].categories); if(fr.faceLandmarks?.[0]) setFacePointsFromLandmarks(fr.faceLandmarks[0]); faceNote=`, face: ${$('faceSum').textContent}`; } } }catch(e){ console.warn('face',e); }
     status(`Figure found${nh?`, with ${nh} hand${nh>1?'s':''}`:''}${faceNote}. Check each joint and drag any that landed wrong; fingers not detected use a relaxed hand.`,'ok');
   }catch(e){
     console.error(e);
@@ -605,6 +610,49 @@ function convert(){
 const encodePmap = obj => { const b=new TextEncoder().encode(JSON.stringify(obj)); for(let i=0;i<b.length;i++) b[i]^=0xff; return b; };
 const decodePmap = bytes => { const b=new Uint8Array(bytes); for(let i=0;i<b.length;i++) b[i]^=0xff; return JSON.parse(new TextDecoder().decode(b)); };
 
+// ---------------- face points: a few landmarks you can drag to correct the expression ----------------
+// [name, MediaPipe face-mesh index, template position]: template units are the distance between the eye centres,
+// origin halfway between the eyes, x towards the image's right (the person's left on a front view), y down
+const FPTS = [
+  ['eyeRo',33,[-.72,0]],['eyeRi',133,[-.28,0]],['eyeRu',159,[-.5,-.085]],['eyeRl',145,[-.5,.085]],
+  ['eyeLo',263,[.72,0]],['eyeLi',362,[.28,0]],['eyeLu',386,[.5,-.085]],['eyeLl',374,[.5,.085]],
+  ['browRo',70,[-.82,-.28]],['browRm',105,[-.5,-.33]],['browRi',107,[-.18,-.3]],
+  ['browLo',300,[.82,-.28]],['browLm',334,[.5,-.33]],['browLi',336,[.18,-.3]],
+  ['nose',1,[0,.62]],['mouthR',61,[-.4,1.04]],['mouthL',291,[.4,1.04]],
+  ['lipUo',0,[0,.95]],['lipUi',13,[0,1.02]],['lipLi',14,[0,1.04]],['lipLo',17,[0,1.15]],['chin',152,[0,1.55]],
+];
+const FLINES = [['browRo','browRm','browRi'],['browLo','browLm','browLi'],['eyeRo','eyeRu','eyeRi','eyeRl','eyeRo'],['eyeLo','eyeLu','eyeLi','eyeLl','eyeLo'],
+  ['mouthR','lipUo','mouthL','lipLo','mouthR'],['mouthR','lipUi','mouthL','lipLi','mouthR']];
+function faceTemplate(){ // a neutral face fitted to the body's eye dots
+  const r=st.P.rightEye, l=st.P.leftEye; if(!r||!l) return null; const ox=(r.x+l.x)/2, oy=(r.y+l.y)/2;
+  let ux=l.x-r.x, uy=l.y-r.y; const sz=Math.hypot(ux,uy)||20; ux/=sz; uy/=sz;   // the body's eye dots sit at the eye centres
+  const pts={}; for(const [n,,[a,b]] of FPTS) pts[n]={x:ox+(a*ux-b*uy)*sz, y:oy+(a*uy+b*ux)*sz}; return pts; }
+function faceMetrics(P){ // expression measurements in the face's own frame, so head tilt doesn't matter
+  const c=(...n)=>({x:n.reduce((a,k)=>a+P[k].x,0)/n.length, y:n.reduce((a,k)=>a+P[k].y,0)/n.length});
+  const eR=c('eyeRo','eyeRi','eyeRu','eyeRl'), eL=c('eyeLo','eyeLi','eyeLu','eyeLl'); let ux=eL.x-eR.x, uy=eL.y-eR.y; const sz=Math.hypot(ux,uy)||1; ux/=sz; uy/=sz;
+  const ox=(eR.x+eL.x)/2, oy=(eR.y+eL.y)/2, L=k=>{ const dx=P[k].x-ox, dy=P[k].y-oy; return [(dx*ux+dy*uy)/sz, (-dx*uy+dy*ux)/sz]; };
+  const eyeR=(o,i,u,l)=>Math.abs(L(l)[1]-L(u)[1])/(Math.abs(L(o)[0]-L(i)[0])||1e-3);
+  const lipMid=(L('lipUi')[1]+L('lipLi')[1])/2, eyeV=s=>(L('eye'+s+'u')[1]+L('eye'+s+'l')[1])/2;
+  return { eyeR:eyeR('eyeRo','eyeRi','eyeRu','eyeRl'), eyeL:eyeR('eyeLo','eyeLi','eyeLu','eyeLl'),
+    browR:eyeV('R')-L('browRm')[1], browL:eyeV('L')-L('browLm')[1], innerR:L('eyeRi')[1]-L('browRi')[1], innerL:L('eyeLi')[1]-L('browLi')[1],
+    gap:L('lipLi')[1]-L('lipUi')[1], width:Math.abs(L('mouthL')[0]-L('mouthR')[0]), riseR:lipMid-L('mouthR')[1], riseL:lipMid-L('mouthL')[1] }; }
+const F0=(()=>{ const P={}; for(const [n,,[a,b]] of FPTS) P[n]={x:a,y:b}; return faceMetrics(P); })();   // neutral measurements
+const clamp01=v=>Math.max(0,Math.min(1,v));
+function faceUnitsFrom(m){ // measurements -> MakeHuman pose units (only the units the points can see)
+  const w={};
+  for(const [S,side] of [['R','Right'],['L','Left']]){
+    const rise=m['rise'+S]-F0['rise'+S]; w['Mouth'+side+'PullUp']=clamp01(rise/.13); w['Mouth'+side+'PullDown']=clamp01(-rise/.08); w[side+'CheekUp']=.6*clamp01(rise/.13);
+    const b=m['brow'+S]-F0['brow'+S], bi=m['inner'+S]-F0['inner'+S]; w[side+'OuterBrowUp']=clamp01(b/.12); w[side+'InnerBrowUp']=clamp01(bi/.12); w[side+'BrowDown']=clamp01(-bi/.08);
+    const e=m['eye'+S], e0=F0['eye'+S]; w[side+'UpperLidClosed']=clamp01((e0-e)/(.8*e0)); w[side+'UpperLidOpen']=clamp01((e-e0)/.15);
+  }
+  w.JawDrop=clamp01((m.gap-F0.gap)/.4); w.LipsKiss=clamp01((F0.width-m.width)/.25);
+  return w; }
+function faceFromPoints(){ if(!st.F) return; const now=faceUnitsFrom(faceMetrics(st.F.pts));
+  if(st.F.base){ const was=faceUnitsFrom(st.F.base.m); for(const u in now) FACE.w[u]=clamp01((st.F.base.w[u]||0)+now[u]-was[u]); }   // detected: keep the detector's reading, move it by your correction
+  else for(const u in now) FACE.w[u]=now[u];
+  faceChanged(); }
+function ensureFacePts(){ if(!st.F){ const t=faceTemplate(); if(t) st.F={pts:t, base:null}; } return !!st.F; }
+
 // ---------------- editor canvas ----------------
 const ed=$('ed'), ectx=ed.getContext('2d');
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -658,13 +706,14 @@ ed.addEventListener('pointermove',e=>{
   if(!drag) return;
   if(drag.kind==='pan'){ st.ox=drag.ox+x-drag.x; st.oy=drag.oy+y-drag.y; drawEd(); return; }
   const h=drag.h, p=toI(x,y);
+  if(h.kind==='body' && st.F && (h.name==='nose'||h.name==='leftEye'||h.name==='rightEye')){ const q=st.P[h.name], dx=p.x-q.x, dy=p.y-q.y; for(const k in st.F.pts){ st.F.pts[k].x+=dx; st.F.pts[k].y+=dy; } drawFaceEd(); }
   if(h.kind==='body'){ if(h.name==='neck') return; const q=st.P[h.name], dx=p.x-q.x, dy=p.y-q.y; q.x=p.x; q.y=p.y;
     if(h.name.endsWith('Wrist')){ const hd=st.Hd[h.name.startsWith('left')?'left':'right']; for(let i=1;i<hd.length;i++){hd[i].x+=dx;hd[i].y+=dy;} syncHands(); } }
   else { const q=st.Hd[h.side][h.i]; q.x=p.x; q.y=p.y; }
   if(st.mode==='bones') solveDepth();
   update(false);
 });
-const endDrag=e=>{ edPts.delete(e.pointerId); if(edPts.size<2) edPinch=null; if(drag?.kind==='joint') update(); drag=null; };
+const endDrag=e=>{ edPts.delete(e.pointerId); if(edPts.size<2) edPinch=null; if(drag?.kind==='joint' && drag.h.kind!=='face') update(); drag=null; };
 ed.addEventListener('pointerup',endDrag); ed.addEventListener('pointercancel',endDrag);
 ed.addEventListener('wheel',e=>{ e.preventDefault(); const r=ed.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY*.0015), e.clientX-r.left, e.clientY-r.top); },{passive:false});
 $('zoomIn').onclick=()=>{ const r=ed.getBoundingClientRect(); zoomAt(1.4,r.width/2,r.height/2); };
@@ -673,7 +722,7 @@ $('zoomFit').onclick=()=>{ fit(); drawEd(); };
 
 // ---------------- selected joint controls ----------------
 function selInfo(){
-  const s=st.sel; if(!s) return null;
+  const s=st.sel; if(!s || s.kind==='face') return null;
   if(s.kind==='body'){ const n=s.name, p=PARENT[n]; return {label:NICE(n), parent:p?NICE(p):'', rel:pt(n).z-pt(p).z, pair:PAIR[n]}; }
   const h=st.Hd[s.side]; return {label:`${s.side} ${FINGER[s.i]}`, parent:s.i===0?'':`${FINGER[HP[s.i]]}`, rel:h[s.i].z-h[HP[s.i]].z};
 }
@@ -1999,6 +2048,7 @@ function faceSummary(){ const on=FACE_CTL.map(([k,t])=>[t,faceCtlValue(k)]).filt
   $('faceSum').textContent=on.length?on.join(', '):'neutral'; }
 function syncFaceSliders(){ for(const [k] of FACE_CTL){ const v=Math.round(faceCtlValue(k)*100); $('fc_'+k).value=v; $('fcv_'+k).textContent=v+'%'; } faceSummary(); }
 function faceChanged(){ applyFace(); syncFaceSliders(); drawPv(); }
+function setFacePointsFromLandmarks(lm){ const pts={}; for(const [n,idx] of FPTS) pts[n]={x:lm[idx].x*st.W, y:lm[idx].y*st.H}; st.F={pts, base:{m:faceMetrics(pts), w:{...FACE.w}}}; faceToggle(true); }
 function setFaceFromBlendshapes(cats){ FACE.w={};
   for(const c of cats){ const m=BS_MAP[c.categoryName]; if(!m) continue; for(const [u,k] of m) FACE.w[u]=Math.min(1,(FACE.w[u]||0)+c.score*k); }
   faceChanged(); }
@@ -2014,7 +2064,7 @@ async function detectFace(){
     status('Reading the face…');
     const r=mp.face.detect(st.imgCanvas);
     if(!r.faceBlendshapes?.length){ status('No face found in this picture. You can still set the expression with the sliders under Face expression.','bad'); return false; }
-    setFaceFromBlendshapes(r.faceBlendshapes[0].categories);
+    setFaceFromBlendshapes(r.faceBlendshapes[0].categories); if(r.faceLandmarks?.[0]) setFacePointsFromLandmarks(r.faceLandmarks[0]);
     status(`Face read: ${$('faceSum').textContent}. Adjust it with the Face expression sliders if needed.`,'ok'); return true;
   }catch(e){ console.error(e); status(`The face detector couldn't start (${e.message||e}).`,'bad'); return false; }
 }
@@ -2129,6 +2179,33 @@ document.addEventListener('fullscreenchange',()=>{ if(!document.fullscreenElemen
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') for(const el of document.querySelectorAll('.fs')) setFs(el,false,el.id==='stage'?edAfter:drawPv); });
 $('fsEdIn').onclick=()=>$('zoomIn').click(); $('fsEdOut').onclick=()=>$('zoomOut').click(); $('fsEdFit').onclick=()=>$('zoomFit').click();
 $('fsHands').onchange=e=>{ $('showHands').checked=e.target.checked; drawEd(); };
+const faceToggle=on=>{ $('showFace').checked=on; if(on && !ensureFacePts()){ status('Place the body dots first (the face points start from the eyes).','bad'); $('showFace').checked=on=false; }
+  $('faceEdBox').hidden=!on; if(on){ FE.fit=true; drawFaceEd(); } };
+$('showFace').onchange=e=>faceToggle(e.target.checked);
+// ---- the face box: its own canvas, zoomed to the face, showing only the face points ----
+const FE={sc:1,ox:0,oy:0,fit:true,drag:null}; const fcv=$('faceEd'), fctx=fcv.getContext('2d');
+const feS=p=>[FE.ox+p.x*FE.sc, FE.oy+p.y*FE.sc], feI=(x,y)=>({x:(x-FE.ox)/FE.sc, y:(y-FE.oy)/FE.sc});
+function drawFaceEd(){ if($('faceEdBox').hidden||!st.F) return;
+  const r=fcv.getBoundingClientRect(), dpr=devicePixelRatio||1; if(fcv.width!==Math.round(r.width*dpr)||fcv.height!==Math.round(r.height*dpr)){ fcv.width=Math.round(r.width*dpr); fcv.height=Math.round(r.height*dpr); }
+  fctx.setTransform(dpr,0,0,dpr,0,0); fctx.clearRect(0,0,r.width,r.height);
+  const P=st.F.pts;
+  if(FE.fit){ let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; for(const k in P){ x0=Math.min(x0,P[k].x); y0=Math.min(y0,P[k].y); x1=Math.max(x1,P[k].x); y1=Math.max(y1,P[k].y); }
+    const w=(x1-x0)*1.7+1, h=(y1-y0)*1.5+1; FE.sc=Math.min(r.width/w, r.height/h); FE.ox=r.width/2-(x0+x1)/2*FE.sc; FE.oy=r.height/2-(y0+y1)/2*FE.sc; FE.fit=false; }
+  if(st.img){ fctx.imageSmoothingQuality='high'; fctx.drawImage(st.imgCanvas, FE.ox, FE.oy, st.W*FE.sc, st.H*FE.sc); }
+  fctx.lineCap='round'; fctx.lineWidth=1.6; fctx.strokeStyle=css('--mid');
+  for(const ln of FLINES){ fctx.beginPath(); ln.forEach((n,i)=>{ const [x,y]=feS(P[n]); i?fctx.lineTo(x,y):fctx.moveTo(x,y); }); fctx.stroke(); }
+  for(const [n] of FPTS){ const [x,y]=feS(P[n]), sel=FE.sel===n; fctx.fillStyle=css('--panel'); fctx.beginPath(); fctx.arc(x,y,sel?7:5.5,0,7); fctx.fill();
+    fctx.fillStyle=sel?css('--sel'):(/^(eye|brow|mouth)R/.test(n)?css('--right'):/^(eye|brow|mouth)L/.test(n)?css('--left'):css('--mid')); fctx.beginPath(); fctx.arc(x,y,sel?5:3.8,0,7); fctx.fill(); } }
+const feXY=e=>{ const r=fcv.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; };
+fcv.addEventListener('pointerdown',e=>{ if(!st.F) return; const [x,y]=feXY(e); fcv.setPointerCapture(e.pointerId); let best=null,bd=12;
+  for(const [n] of FPTS){ const [a,b]=feS(st.F.pts[n]), d=Math.hypot(a-x,b-y); if(d<bd){bd=d;best=n;} }
+  FE.sel=best; FE.drag=best?{pt:best}:{pan:true,x,y,ox:FE.ox,oy:FE.oy}; drawFaceEd(); });
+fcv.addEventListener('pointermove',e=>{ if(!FE.drag) return; const [x,y]=feXY(e);
+  if(FE.drag.pan){ FE.ox=FE.drag.ox+x-FE.drag.x; FE.oy=FE.drag.oy+y-FE.drag.y; drawFaceEd(); return; }
+  const q=st.F.pts[FE.drag.pt], p=feI(x,y); q.x=p.x; q.y=p.y; drawFaceEd(); faceFromPoints(); });
+const feEnd=()=>{ FE.drag=null; }; fcv.addEventListener('pointerup',feEnd); fcv.addEventListener('pointercancel',feEnd);
+fcv.addEventListener('wheel',e=>{ e.preventDefault(); const [x,y]=feXY(e), f=Math.exp(-e.deltaY*.0015), ns=Math.min(80,Math.max(.05,FE.sc*f)); FE.ox=x-(x-FE.ox)*ns/FE.sc; FE.oy=y-(y-FE.oy)*ns/FE.sc; FE.sc=ns; drawFaceEd(); },{passive:false});
+addEventListener('resize',()=>{ if(!$('faceEdBox').hidden) drawFaceEd(); });
 $('showHands').addEventListener('change',e=>{ $('fsHands').checked=e.target.checked; });
 window.addEventListener('resize',()=>{ if($('bodyWrap').classList.contains('fs')) drawPv(); });
 $('jointBtn').onclick=()=>{ PH.on=!PH.on; $('jointBtn').setAttribute('aria-pressed',PH.on); $('jointBtn').textContent='Joints '+(PH.on?'on':'off'); drawPv(); };
@@ -2146,7 +2223,7 @@ $('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent ba
 $('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
 { const box=$('faceSliders'); for(const [k,t] of FACE_CTL){ const d=document.createElement('div'); d.innerHTML=`<label for="fc_${k}">${t} <span class="val" id="fcv_${k}">0%</span></label><input type="range" id="fc_${k}" min="0" max="100" value="0">`; box.append(d);
     d.querySelector('input').oninput=e=>{ const v=+e.target.value/100, c=FACE_CTL.find(x=>x[0]===k); for(const [u,w] of c[2]) FACE.w[u]=v*w; faceChanged(); }; } }
-$('faceNeutral').onclick=()=>{ FACE.w={}; faceChanged(); };
+$('faceNeutral').onclick=()=>{ FACE.w={}; if(st.F){ if(st.F.base) st.F.base={m:faceMetrics(st.F.pts), w:{}}; else { const t=faceTemplate(); if(t) st.F.pts=t; } } faceChanged(); FE.fit=true; drawFaceEd(); };
 $('faceBtn').onclick=()=>detectFace(); $('faceDetect2').onclick=()=>detectFace();
 // clothed is the default; one flag drives both buttons (side panel and full-screen bar)
 const setClothed=on=>{ SUIT.on=on; for(const id of ['suitBtn','fsBSuit']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Clothed: '+(on?'on':'off'); } suitUniforms(); if(H3.ok){ buildBody(); } drawPv(); };
@@ -2488,7 +2565,7 @@ function loadImage(url,name){
     const max=1600, s=Math.min(1,max/Math.max(img.width,img.height));
     const c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s);
     const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
-    st.img=img; st.imgCanvas=c; st.W=c.width; st.H=c.height; st.imgName=name.replace(/\.[^.]+$/,'')||'pose';
+    st.img=img; st.imgCanvas=c; st.W=c.width; st.H=c.height; st.imgName=name.replace(/\.[^.]+$/,'')||'pose';  st.F=null; if(typeof faceToggle==='function') faceToggle(false);
     resetFigure(); st.sel=null; fit(); update();
     status(`Loaded ${name}. Press Detect pose for a first guess, or drag the dots onto the figure.`);
   };
@@ -2560,7 +2637,7 @@ $('tplFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new
 window.addEventListener('resize',()=>{ sizeEd(); fit(); drawEd(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{ drawEd(); drawPv(); });
 sizeEd(); resetFigure(); fit(); update(); restoreModels();
-window.__s2p = {HAIR, st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
+window.__s2p = {HAIR, FE, st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
 </script>
 </body>
 </html>
