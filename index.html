@@ -227,7 +227,8 @@ body.fsOpen{overflow:hidden}
         <select id="tone" style="width:100%"></select>
         <div class="toneStrip" id="toneStrip" aria-hidden="true"></div>
         <label for="hairStyle">Hair</label>
-        <div class="row"><select id="hairStyle" aria-label="Hair style"></select><select id="hairColor" aria-label="Hair colour"></select><input type="color" id="hairPick" value="#3b2a20" aria-label="Custom hair colour" title="Custom hair colour" style="width:40px;height:34px;padding:2px;border:1px solid var(--line);border-radius:5px;background:transparent"></div>
+        <div class="row"><select id="hairFor" aria-label="Show hair styles for" title="Show hair styles for"><option value="all">All styles</option><option value="m">Men's</option><option value="f">Women's</option></select><select id="hairStyle" aria-label="Hair style" style="max-width:100%"></select><select id="hairColor" aria-label="Hair colour"></select><input type="color" id="hairPick" value="#3b2a20" aria-label="Custom hair colour" title="Custom hair colour" style="width:40px;height:34px;padding:2px;border:1px solid var(--line);border-radius:5px;background:transparent"></div>
+        <div><label for="hairVol">Hair volume <span class="val" id="hairVolV">normal</span></label><input type="range" id="hairVol" min="60" max="170" value="100"></div>
         <div class="row"><button id="skinDetect" title="Sample the skin on the face, neck, forearms and hands at the dots">Detect from photo</button><button id="palBtn">Load palette (.gpl)</button><input type="file" id="palFile" accept=".gpl,text/plain" hidden><button id="palReset">Default</button></div>
         <span class="status" id="bodyNote">Body: MakeHuman base mesh (CC0). Tones 1 to 10 are built on the Monk Skin Tone Scale by Google (CC BY 4.0).</span>
       </section>
@@ -850,6 +851,12 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 const FS_FLAT = `uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }`;
+// hair cards: the same shading, cut out by the hair texture's alpha, lit from both sides
+const VS_UV = VS.replace('varying vec3 vN;','varying vec3 vN;\nvarying vec2 vUv;').replace('vN = normalize','vUv = uv;\n  vN = normalize');
+const FS_RAMP_A = FS_RAMP.replace('varying vec3 vN;','varying vec3 vN;\nvarying vec2 vUv;\nuniform sampler2D map;\nuniform float cut;')
+  .replace('float d = dot(normalize(vN)','if(texture2D(map,vUv).r < cut) discard;\n  float d = dot((gl_FrontFacing?1.0:-1.0)*normalize(vN)')
+  .replace('uniform float cut;','uniform float cut;\nuniform float lines;\nuniform vec3 lineCol;').replace('gl_FragColor = vec4(c, 1.0);','if(lines > 0.5 && texture2D(map,vUv).g < 0.5) c = d > edge ? mix(c, lineCol, .85) : mix(shadowCol, ramp[4], .5);   // strand separations: ink on the lit side, a lighter line in shadow\n  gl_FragColor = vec4(c, 1.0);');
+const FS_FLAT_A = `uniform vec3 color; uniform sampler2D map; uniform float cut; varying vec2 vUv; void main(){ if(texture2D(map,vUv).r < cut) discard; gl_FragColor = vec4(color, 1.0); }`;
 // ---------------- body shape: MakeHuman macros + every MakeHuman shape slider (CC0) ----------------
 const SH = {ready:false, loading:null, base:null, dense:{}, sparse:{}, F:null};
 const DENSITY = 1.01; // kg per litre, average human body
@@ -973,8 +980,10 @@ $('randPerson').onclick=()=>{
   Object.assign(st.body,freshBody(g),{age:Math.round(R(25,60)), heightCm:Math.round(hcm*2)/2, kg:Math.round(bmi*(hcm/100)**2*10)/10, build, buildUsed:build, prop:R(.3,.8), cup:R(.1,.9), firm:R(.2,.8), race:{af:rr[0]/rs,as:rr[1]/rs,ca:rr[2]/rs}});
   $('sex').value=g?'male':'female';
   const ti=Math.floor(Math.random()*TONES.length); $('tone').value=String(ti); setSkin(TONES[ti].ramp);
-  HAIR.style=pick(HAIR_STYLES.map(x=>x[0]).filter(x=>x!=='none')); HAIR.userSet=true; $('hairStyle').value=HAIR.style;
+  const own=Math.random()<.9?(g?'m':'f'):null;   // now and then a cut from the other list
+  HAIR.style=pick(HAIR_STYLES.map(x=>x[0]).filter(x=>x!=='none' && (!own || hairFor(x)===own))); HAIR.userSet=true; HAIR.fill?.(); $('hairStyle').value=HAIR.style;
   HAIR.color=pick(HAIR_COLORS)[0]; $('hairColor').value=HAIR.color; $('hairPick').value=HAIR.color.toLowerCase(); hairUniforms();
+  const hv=Math.round(R(80,130)); $('hairVol').value=hv; HAIR.vol=hv/100; $('hairVolV').textContent=hv<85?'narrow':hv>115?'wide':'normal';
   syncModSliders(); bodyChanged('kg');
 };
 $('bodyReset').onclick=()=>{ Object.assign(st.body,freshBody(st.body.gender<.5?0:1)); syncModSliders(); bodyChanged('w'); };
@@ -1511,8 +1520,129 @@ function updateCreases(){
   }
 }
 // ---------------- hair: cel-shaded hair grown from the body's own scalp, so it fits every head and follows posing ----------------
-const HAIR = {style:null, userSet:false, color:'#3B2A20', mesh:null, line:null, mat:null};
-const HAIR_STYLES = [['none','Bald'],['buzz','Buzz cut'],['short','Short'],['bob','Bob'],['long','Long'],['ponytail','Ponytail'],['bun','Bun'],['afro','Afro']];
+const HAIR = {style:null, userSet:false, color:'#3B2A20', vol:1, mesh:null, line:null, mat:null};
+// grouped by length (barber-style), with the Volume slider for narrow ↔ wide
+const HAIR_STYLES = [
+  ['none','Bald','Very short'],['buzz','Buzz cut','Very short'],['crew','Crew cut','Very short'],
+  ['short','Short','Short'],['pixie','Pixie (fringe)','Short'],['undercut','Undercut','Short'],['mohawk','Mohawk','Short'],['afro','Afro','Short'],
+  ['bob','Bob (fringe)','Medium'],['bobside','Bob (no fringe)','Medium'],['lob','Shoulder length','Medium'],['bigafro','Big afro','Medium'],
+  ['long','Long straight','Long'],['longwide','Long, full','Long'],
+  ['ponytail','Ponytail','Tied up'],['highpony','High ponytail','Tied up'],['pigtails','Pigtails','Tied up'],['bun','Bun','Tied up'],['topknot','Top knot','Tied up'],['spacebuns','Space buns','Tied up'],
+  // detailed MakeHuman community meshes (CC0, models/hair/), realistic cuts only
+  ['mh:culturalibre_hair_02','Short side part ✦','Short'],['mh:culturalibre_hair_05','Short textured ✦','Short'],
+  ['mh:littleright_bobcut_hair','Bob cut ✦','Medium'],['mh:toigo_blunt_bob','Blunt bob ✦','Medium'],['mh:toigo_blunt_bob_with_bangs','Blunt bob, bangs ✦','Medium'],
+  ['mh:toigo_curled_under_bob','Curled-under bob ✦','Medium'],['mh:toigo_curled_under_bob_with_bangs','Curled-under bob, bangs ✦','Medium'],
+  ['mh:toigo_inverted_bob','Inverted bob ✦','Medium'],['mh:toigo_inverted_bob_with_bangs','Inverted bob, bangs ✦','Medium'],
+  ['mh:cortu_straight_bangs','Long, straight bangs ✦','Long'],['mh:o4saken_long01','Long, side-swept ✦','Long'],
+  ['mh:short01','Short crop ✦','Short'],['mh:short02','Classic short ✦','Short'],['mh:short04','Short taper ✦','Short'],['mh:short03','Side-swept fringe ✦','Short'],
+  ['mh:elvs_maxwell_hair','Spiky quiff ✦','Short'],['mh:long01','Long, straight ✦','Long'],['mh:ponytail01','Low ponytail ✦','Tied up'],
+  ['mh:elvs_french_braid_variation','French braid ✦','Tied up'],['mh:elvs_unkempt_french_braid','Loose French braid ✦','Tied up'],['mh:elvs_double_mh_braid','Double braid ✦','Tied up'],['mh:rehmanpolanski_hair_bun_brown','Bun, detailed ✦','Tied up']];
+// who each style is listed for (m men's, f women's); Random person mostly picks from the body's own list
+const HAIR_FOR={buzz:'m',crew:'m',short:'m',undercut:'m',mohawk:'m',afro:'m',topknot:'m', none:'m',
+  pixie:'f',bob:'f',bobside:'f',lob:'f',bigafro:'f',long:'f',longwide:'f',ponytail:'f',highpony:'f',pigtails:'f',bun:'f',spacebuns:'f',
+  'mh:culturalibre_hair_02':'m','mh:culturalibre_hair_05':'m','mh:short01':'m','mh:short02':'m','mh:short04':'m','mh:short03':'m',
+  'mh:elvs_maxwell_hair':'m','mh:long01':'m','mh:ponytail01':'m'};
+const hairFor=v=>HAIR_FOR[v]||'f';
+// fetched on first use and cached; the build re-runs once the file arrives
+const HAIR_PACK={};
+function hairPack(key){ const e=HAIR_PACK[key]; if(e) return e.data||null;
+  HAIR_PACK[key]={}; fetch('models/hair/'+key+'.json').then(r=>r.ok?r.json():Promise.reject(r.status)).then(j=>{
+    const data={n:j.n, refs:dec(j.refs,Uint16Array), w:dec(j.w,Float32Array), d:dec(j.d,Float32Array), uv:j.uv?dec(j.uv,Float32Array):null, scale:j.scale, tri:dec(j.tri,j.tri32?Uint32Array:Uint16Array), twoSided:j.twoSided};
+    return (j.mask?new Promise(ok=>new THREE.TextureLoader().load('models/hair/'+j.mask,t=>{ t.flipY=true; t.anisotropy=4; data.tex=t; ok(); },undefined,()=>ok())):Promise.resolve()).then(()=>{
+      HAIR_PACK[key].data=data; if(HAIR.style==='mh:'+key && H3.ok){ buildHair(); drawPv(); } }); }).catch(e=>{ console.warn('hair file missing',key,e); HAIR_PACK[key].fail=true; });
+  return null; }
+// MakeHuman proxy fitting: each hair vertex sits on a triangle of body vertices plus a scaled offset, so it follows every body shape
+// hair hangs from the head, neck and spine only: arm, shoulder and breast bones would drag it about when the arms move,
+// and face bones fold into the head
+const HAIR_KEEP=new Set(['root','spine05','spine04','spine03','spine02','spine01','neck01','neck02','neck03','head']);
+const hairBone=b=>{ const nm=HUMAN.bones[b]; if(HAIR_KEEP.has(nm)) return b; if(/^(clavicle|shoulder|upperarm|lowerarm|breast)/.test(nm)) return BI.spine01; return BI.head; };
+// per-style fit: top flattens hair piled above the crown; tuck pulls stray front ends in under the chin; trim drops them; nape drops straggly ends below the back hairline; under adds a solid hair-coloured layer on the scalp so thin hair doesn't show skin; len shortens hair hanging below the jaw; xs narrows hair side to side beyond the head; strands inks the separation lines drawn into the mask's green channel; noLine skips the outline on busy card hair; radialN bends the shading normals toward a smooth dome so stacked cards don't stripe; cut is the alpha cut-off (lower fills thin textures in); narrow pulls in hair sticking out past the sides of the head; thin pulls the hair in toward the head (sideways only, so lengths stay); fringe lifts bangs clear of the eyes; ears tucks hair above the ears
+const HAIR_FIT={littleright_bobcut_hair:{thin:.8, top:.6, narrow:.35, narrowTop:true}, toigo_blunt_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob:{thin:.92},
+  toigo_inverted_bob:{thin:.85}, toigo_inverted_bob_with_bangs:{thin:.86, trim:true, narrow:.2, narrowLow:true}, toigo_blunt_bob:{thin:.94, trim:true}, o4saken_long01:{thin:.72, top:.45, fringe:true},
+  cortu_straight_bangs:{thin:.9, fringe:true}, culturalibre_hair_05:{ears:true}, short03:{thin:.75, top:.5, under:true, radialN:.6}, elvs_maxwell_hair:{thin:.85, narrow:.35, narrowTop:true}, long01:{xs:.72, strands:true}, rehmanpolanski_hair_bun_brown:{under:true}};
+function hairTidy(V,nv,fit,P,N,SI,SW){
+  const n=HUMAN.n, hb=BI.head, hw=new Float32Array(n);
+  for(let i=0;i<n;i++){ const ix=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], ws=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)]; for(let k=0;k<4;k++) if(ix[k]===hb) hw[i]+=ws[k]; }
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,z0=1e9,z1=-1e9;
+  for(let i=0;i<n;i++) if(hw[i]>.6){ const x=P[i*3],y=P[i*3+1],z=P[i*3+2]; x0=Math.min(x0,x); x1=Math.max(x1,x); y0=Math.min(y0,y); y1=Math.max(y1,y); z0=Math.min(z0,z); z1=Math.max(z1,z); }
+  const C=[(x0+x1)/2,(y0+y1)/2,(z0+z1)/2], Ry=(y1-y0)/2, Rz=(z1-z0)/2;
+  let rx=0; for(let i=0;i<n;i++) if(hw[i]>.6 && (P[i*3+1]-C[1])/Ry>.35) rx=Math.max(rx,Math.abs(P[i*3]-C[0]));
+  if(fit.tuck) for(let v=0;v<nv;v++){ if(V[v*3+1]<y0+.25*Ry){ const zMax=C[2]+.55*Rz; if(V[v*3+2]>zMax) V[v*3+2]=zMax; } }
+  if(fit.narrow){ const r0=rx*1.08; for(let v=0;v<nv;v++){ const x=V[v*3]-C[0], a=Math.abs(x); if(a>r0 && (fit.narrowLow ? V[v*3+1]<y0+.35*Ry : (fit.narrowTop || V[v*3+1]<y1-.6*Ry))) V[v*3]=C[0]+Math.sign(x)*(r0+(a-r0)*fit.narrow); } }
+  let drop=null; if(fit.nape){ drop=new Uint8Array(nv); for(let v=0;v<nv;v++) if(V[v*3+1]<y0+.35*Ry && V[v*3+2]<C[2]-.2*Rz) drop[v]=1; }
+  if(fit.trim){ drop=drop||new Uint8Array(nv); for(let v=0;v<nv;v++) if(V[v*3+1]<y0+.32*Ry && V[v*3+2]>C[2]) drop[v]=1; }
+  if(fit.xs){ const r0=rx*1.05; for(let v=0;v<nv;v++){ const x=V[v*3]-C[0], a=Math.abs(x); if(a>r0) V[v*3]=C[0]+Math.sign(x)*(r0+(a-r0)*fit.xs); } }
+  if(fit.len){ const yN=y0+.2*Ry; for(let v=0;v<nv;v++) if(V[v*3+1]<yN) V[v*3+1]=yN+(V[v*3+1]-yN)*fit.len; }
+  if(fit.top){ const yT=y1+.04*Ry; for(let v=0;v<nv;v++) if(V[v*3+1]>yT) V[v*3+1]=yT+(V[v*3+1]-yT)*fit.top; }
+  // keep hanging hair outside the neck, shoulders and back: push out along the nearest body vertex's normal
+  const cell=Ry*.35, grid=new Map(), key=(x,y,z)=>Math.floor(x/cell)+','+Math.floor(y/cell)+','+Math.floor(z/cell);
+  for(let i=0;i<n;i++){ if(hw[i]>.5) continue; const k=key(P[i*3],P[i*3+1],P[i*3+2]); let a=grid.get(k); if(!a) grid.set(k,a=[]); a.push(i); }
+  const clr=.035*Ry;
+  for(let v=0;v<nv;v++){ const p=V.subarray(v*3,v*3+3);
+    for(let it=0;it<4;it++){ const cx=Math.floor(p[0]/cell), cy=Math.floor(p[1]/cell), cz=Math.floor(p[2]/cell); let bi=-1, bd=1e9;
+      for(let a=-1;a<=1;a++) for(let b=-1;b<=1;b++) for(let c=-1;c<=1;c++){ const L=grid.get((cx+a)+','+(cy+b)+','+(cz+c)); if(L) for(const i of L){ const d=(p[0]-P[i*3])**2+(p[1]-P[i*3+1])**2+(p[2]-P[i*3+2])**2; if(d<bd){ bd=d; bi=i; } } }
+      if(bi<0||bd>cell*cell) break; const s=(p[0]-P[bi*3])*N[bi*3]+(p[1]-P[bi*3+1])*N[bi*3+1]+(p[2]-P[bi*3+2])*N[bi*3+2]; if(s>=clr) break;
+      for(let c=0;c<3;c++) p[c]+=N[bi*3+c]*(clr-s); } }
+  const ret=()=>drop;
+  if(fit.fringe){ // bangs end just above the eyes
+    let eyeTop=-1e9; for(let t=HUMAN.eyeStart;t<TRI.length;t++) eyeTop=Math.max(eyeTop,P[TRI[t]*3+1]);
+    const yMin=eyeTop+.1*Ry;
+    for(let v=0;v<nv;v++){ const x=V[v*3]-C[0], y=V[v*3+1], z=V[v*3+2]-C[2]; if(z>.35*Rz && Math.abs(x)<rx*.8 && y<yMin && y>yMin-.9*Ry) V[v*3+1]=yMin; } }
+  if(fit.ears){ // tuck hair above and behind the ears
+    let ey0=1e9, ey1=-1e9, ez0=1e9, ez1=-1e9;
+    for(let i=0;i<n;i++) if(hw[i]>.6 && Math.abs(P[i*3]-C[0])>rx*1.04){ ey0=Math.min(ey0,P[i*3+1]); ey1=Math.max(ey1,P[i*3+1]); ez0=Math.min(ez0,P[i*3+2]); ez1=Math.max(ez1,P[i*3+2]); }
+    if(ey1>ey0 && fit.sideburn){ drop=drop||new Uint8Array(nv); for(let v=0;v<nv;v++){ const x=Math.abs(V[v*3]-C[0]), y=V[v*3+1], z=V[v*3+2]; if(x>rx*.75 && y<ey1 && y>ey0-.2*Ry && z>ez1-.05*Rz) drop[v]=1; } }
+    if(ey1>ey0){ const top=ey1+.04*Ry;
+      for(let v=0;v<nv;v++){ const x=Math.abs(V[v*3]-C[0]), y=V[v*3+1], z=V[v*3+2]; if(x>rx*.8 && y<top && y>ey0-.1*Ry && z>ez0-.05*Rz && z<ez1+.08*Rz) V[v*3+1]=top; } } }
+  return ret();
+}
+// a thin solid layer over the scalp wherever the hair mesh covers it
+function hairUnder(V,nv,P,N,SI,SW){
+  const n=HUMAN.n, hb=BI.head; let y0=1e9,y1=-1e9;
+  const hw=i=>{ let w=0; const ix=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], ws=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)]; for(let k=0;k<4;k++) if(ix[k]===hb) w+=ws[k]; return w; };
+  const H=new Float32Array(n); for(let i=0;i<n;i++){ H[i]=hw(i); if(H[i]>.6){ y0=Math.min(y0,P[i*3+1]); y1=Math.max(y1,P[i*3+1]); } }
+  const Ry=(y1-y0)/2, cell=Ry*.11, grid=new Set(), key=(x,y,z)=>Math.floor(x/cell)+','+Math.floor(y/cell)+','+Math.floor(z/cell);
+  for(let v=0;v<nv;v++) grid.add(key(V[v*3],V[v*3+1],V[v*3+2]));
+  let eyeTop=-1e9; for(let t=HUMAN.eyeStart;t<TRI.length;t++) eyeTop=Math.max(eyeTop,P[TRI[t]*3+1]);
+  const covered=i=>{ if(H[i]<.25||(P[i*3+1]<eyeTop+.12*Ry && N[i*3+2]>-.2)) return false; /* never over the face or ears */ const cx=Math.floor(P[i*3]/cell), cy=Math.floor(P[i*3+1]/cell), cz=Math.floor(P[i*3+2]/cell);
+    for(let a=-1;a<=1;a++) for(let b=-1;b<=1;b++) for(let c=-1;c<=1;c++) if(grid.has((cx+a)+','+(cy+b)+','+(cz+c))) return true; return false; };
+  const map=new Int32Array(n).fill(-1), pos=[], si=[], sw=[], idx=[], off=.05*Ry;
+  const add=i=>{ if(map[i]>=0) return map[i]; map[i]=pos.length/3; for(let c=0;c<3;c++) pos.push(P[i*3+c]+N[i*3+c]*off);
+    const acc=new Map(); const ix=[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], ws=[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)];
+    for(let k=0;k<4;k++) if(ws[k]>0){ const b=hairBone(ix[k]); acc.set(b,(acc.get(b)||0)+ws[k]); }
+    const top=[...acc].sort((a,b)=>b[1]-a[1]).slice(0,4); while(top.length<4) top.push([0,0]); const s=top.reduce((q,x)=>q+x[1],0)||1;
+    for(const [b,w] of top){ si.push(b); sw.push(w/s); } return map[i]; };
+  const ok=new Uint8Array(n); for(let i=0;i<n;i++) ok[i]=covered(i)?1:0;
+  for(let t=0;t<HUMAN.eyeStart;t+=3){ const a=TRI[t], b=TRI[t+1], c=TRI[t+2]; if(ok[a]&&ok[b]&&ok[c]) idx.push(add(a),add(b),add(c)); }
+  if(!idx.length) return null;
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pos),3));
+  g.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(si),4)); g.setAttribute('skinWeight',new THREE.BufferAttribute(new Float32Array(sw),4));
+  g.setIndex(idx); g.computeVertexNormals(); return g; }
+function packHairGeo(H,key){ const g=H3.mesh.geometry, P=g.attributes.position.array, N=g.attributes.normal.array, SI=g.attributes.skinIndex, SW=g.attributes.skinWeight;
+  const fit=HAIR_FIT[key]||{}, vol=HAIR.vol||1, sq=(fit.thin||1)*vol**.8;
+  const sc=H.scale.map(([a,b,dist],k)=>Math.abs(P[a*3+k]-P[b*3+k])/dist), puff=[sq,1,sq];
+  const n=H.n, V=new Float32Array(n*3), NI=new Uint16Array(n*4), WI=new Float32Array(n*4);
+  for(let i=0;i<n;i++){ const acc=new Map();
+    for(let k=0;k<3;k++){ const r=H.refs[i*3+k], w=H.w[i*3+k]; if(!w) continue;
+      for(let c=0;c<3;c++) V[i*3+c]+=w*P[r*3+c];
+      const ix=[SI.getX(r),SI.getY(r),SI.getZ(r),SI.getW(r)], ws=[SW.getX(r),SW.getY(r),SW.getZ(r),SW.getW(r)];
+      for(let q=0;q<4;q++) if(ws[q]>0){ const bb=hairBone(ix[q]); acc.set(bb,(acc.get(bb)||0)+ws[q]*Math.abs(w)); } }
+    for(let c=0;c<3;c++) V[i*3+c]+=H.d[i*3+c]*sc[c]*puff[c];
+    const top=[...acc].sort((a,b)=>b[1]-a[1]).slice(0,4), s=top.reduce((q,x)=>q+x[1],0)||1;
+    top.forEach(([b,w],q)=>{ NI[i*4+q]=b; WI[i*4+q]=w/s; }); if(!top.length) WI[i*4]=1; }
+  const drop=hairTidy(V,n,fit,P,N,SI,SW); let tri=H.tri;
+  if(drop){ const T=[]; for(let t=0;t<tri.length;t+=3) if(!drop[tri[t]]&&!drop[tri[t+1]]&&!drop[tri[t+2]]) T.push(tri[t],tri[t+1],tri[t+2]); tri=new (tri.constructor)(T); }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(V,3)); geo.setAttribute('skinIndex',new THREE.BufferAttribute(NI,4)); geo.setAttribute('skinWeight',new THREE.BufferAttribute(WI,4));
+  if(H.uv) geo.setAttribute('uv',new THREE.BufferAttribute(H.uv,2));
+  if(fit.under) geo.userData.under=hairUnder(V,n,P,N,SI,SW);
+  geo.setIndex(new THREE.BufferAttribute(tri,1)); geo.computeVertexNormals();
+  if(fit.radialN){ // shade as one smooth mass
+    let lo=[1e9,1e9,1e9], hi=[-1e9,-1e9,-1e9]; for(let i=0;i<n;i++) for(let c=0;c<3;c++){ lo[c]=Math.min(lo[c],V[i*3+c]); hi[c]=Math.max(hi[c],V[i*3+c]); }
+    const C=[(lo[0]+hi[0])/2, hi[1]-(hi[0]-lo[0])*.55, (lo[2]+hi[2])/2], Nn=geo.attributes.normal.array, k=fit.radialN;
+    for(let i=0;i<n;i++){ let r=[V[i*3]-C[0],V[i*3+1]-C[1],V[i*3+2]-C[2]], l=Math.hypot(...r)||1, m=[0,0,0];
+      for(let c=0;c<3;c++) m[c]=Nn[i*3+c]*(1-k)+r[c]/l*k; const ml=Math.hypot(...m)||1; for(let c=0;c<3;c++) Nn[i*3+c]=m[c]/ml; } }
+  return geo; }
 const HAIR_COLORS = [['#16110E','Black'],['#3B2A20','Dark brown'],['#6A4A32','Brown'],['#A0764A','Light brown'],['#D9B577','Blonde'],['#EFE3C2','Platinum'],['#9C4A26','Auburn'],['#C2622D','Red'],['#8E8A86','Grey'],['#E9E7E4','White']];
 function hairLab(hex){ const f=v=>{ v/=255; return v<=.04045?v/12.92:((v+.055)/1.055)**2.4; }; const r=f(parseInt(hex.slice(1,3),16)), g=f(parseInt(hex.slice(3,5),16)), b=f(parseInt(hex.slice(5,7),16));
   const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b), m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b), s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
@@ -1526,9 +1656,11 @@ function hairUniforms(){ if(!HAIR.mat) return; const r=hairRamp(HAIR.color), sh=
 const lerpTab=(tab,x)=>{ if(x<=tab[0][0]) return tab[0][1]; for(let i=1;i<tab.length;i++) if(x<=tab[i][0]){ const [x0,y0]=tab[i-1],[x1,y1]=tab[i]; return y0+(y1-y0)*(x-x0)/(x1-x0); } return tab[tab.length-1][1]; };
 const smooth01 = x => { x=Math.min(1,Math.max(0,x)); return x*x*(3-2*x); };
 function buildHair(){
+  if(HAIR.under){ HAIR.under.removeFromParent(); HAIR.under.geometry.dispose(); HAIR.under=null; }
   if(HAIR.mesh){ HAIR.mesh.removeFromParent(); HAIR.line.removeFromParent(); HAIR.mesh.geometry.dispose(); HAIR.mesh=HAIR.line=null; }
   HAIR.sync?.(); const style=HAIR.style??(H3.sex==='male'?'short':'bob');
   if(style==='none'||!H3.mesh) return;
+  if(style.startsWith('mh:')){ const H=hairPack(style.slice(3)); if(H){ H.cut=(HAIR_FIT[style.slice(3)]||{}).cut||.5; H.noLine=!!(HAIR_FIT[style.slice(3)]||{}).noLine; H.strands=!!(HAIR_FIT[style.slice(3)]||{}).strands; hairMeshes(packHairGeo(H,style.slice(3)), H.tex?H:null); } return; }
   const g=H3.mesh.geometry, P=g.attributes.position.array, N=g.attributes.normal.array, SI=g.attributes.skinIndex, SW=g.attributes.skinWeight, n=HUMAN.n, E=HUMAN.eyeStart, hb=BI.head;
   const sIdx=i=>[SI.getX(i),SI.getY(i),SI.getZ(i),SI.getW(i)], sWt=i=>[SW.getX(i),SW.getY(i),SW.getZ(i),SW.getW(i)];
   const hw=new Float32Array(n); for(let i=0;i<n;i++){ const ix=sIdx(i), ws=sWt(i); for(let k=0;k<4;k++) if(ix[k]===hb) hw[i]+=ws[k]; }
@@ -1541,8 +1673,18 @@ function buildHair(){
   const phiOf=i=>Math.atan2(P[i*3]-C[0], P[i*3+2]-C[2]), nyOf=i=>(P[i*3+1]-C[1])/Ry;
   // hairline height (in skull half-heights from the middle) by angle round the head: forehead, temples, above the ears, nape
   const lines={std:[[0,.5],[.6,.45],[1.05,.3],[1.45,.3],[1.9,.12],[2.5,-.25],[3.15,-.38]], fringe:[[0,.34],[.6,.32],[1.05,.26],[1.45,.3],[1.9,.12],[2.5,-.25],[3.15,-.38]], back:[[0,.55],[.6,.5],[1.05,.34],[1.45,.32],[1.9,.14],[2.5,-.22],[3.15,-.34]]};
-  const S={buzz:{T:.018,line:'std',round:0}, short:{T:.11,line:'std',round:.35}, bob:{T:.2,line:'fringe',round:.5,curtain:-1.15}, long:{T:.17,line:'fringe',round:.4,curtain:-3.3},
-           ponytail:{T:.07,line:'back',round:.2,tail:true}, bun:{T:.07,line:'back',round:.2,bun:true}, afro:{T:.55,line:'std',round:1}}[style];
+  lines.pixie=[[0,.28],[.6,.27],[1.05,.24],[1.45,.28],[1.9,.1],[2.5,-.28],[3.15,-.42]];
+  const P2=Math.PI;
+  // T: thickness on top; profile: how thickness varies round the head; curtain: hanging length (skull half-heights below the middle)
+  const S0={buzz:{T:.018,line:'std',round:0}, crew:{T:.15,line:'std',round:.3,profile:'crew'}, short:{T:.11,line:'std',round:.35},
+           pixie:{T:.1,line:'pixie',round:.35}, undercut:{T:.2,line:'std',round:.25,profile:'undercut'}, mohawk:{T:.3,line:'back',round:.15,profile:'mohawk'},
+           afro:{T:.38,line:'std',round:1}, bigafro:{T:.75,line:'std',round:1},
+           bob:{T:.2,line:'fringe',round:.5,curtain:-1.15}, bobside:{T:.2,line:'std',round:.5,curtain:-1.15}, lob:{T:.18,line:'fringe',round:.45,curtain:-1.9},
+           long:{T:.17,line:'fringe',round:.4,curtain:-3.3}, longwide:{T:.24,line:'std',round:.6,curtain:-3.1,flare:1.2},
+           ponytail:{T:.07,line:'back',round:.2,tails:[[P2,.15,16]]}, highpony:{T:.07,line:'back',round:.2,tails:[[P2,.55,15]]},
+           pigtails:{T:.07,line:'back',round:.2,tails:[[1.95,.02,9],[-1.95,.02,9]]},
+           bun:{T:.07,line:'back',round:.2,buns:[[P2,.55,.36]]}, topknot:{T:.07,line:'back',round:.2,buns:[[P2,.92,.3]]}, spacebuns:{T:.07,line:'back',round:.2,buns:[[1.25,.78,.28],[-1.25,.78,.28]]}}[style]||{T:.11,line:'std',round:.35};
+  const vol=HAIR.vol||1, S={...S0, T:S0.T*(S0.T>.03?vol:1)};
   const thr=i=>lerpTab(lines[S.line],Math.abs(phiOf(i)));
   const isEar=i=>Math.abs(P[i*3]-C[0])>rxTop*1.04;
   const scalp=new Int32Array(n).fill(-1), V=[], NI=[], WI=[], IDX=[];
@@ -1550,7 +1692,11 @@ function buildHair(){
   const headW=[[hb,0,0,0],[1,0,0,0]];
   // --- cap: the scalp pushed outward, thinning to a soft edge at the hairline
   for(let i=0;i<n;i++){ if(hw[i]<.5||isEar(i)) continue; const d=nyOf(i)-thr(i); if(d<0) continue;
-    const t=S.T*(.3+.7*smooth01(d/.16))+.012, rx=P[i*3]-C[0], ry=P[i*3+1]-C[1], rz=P[i*3+2]-C[2], rl=Math.hypot(rx,ry,rz)||1;
+    let T=S.T; const ny=nyOf(i), ax=Math.abs(P[i*3]-C[0])/rxTop;
+    if(S.profile==='crew') T=.025+(S.T-.025)*smooth01((ny-.15)/.45);            // short sides, longer on top
+    else if(S.profile==='undercut') T=.018+(S.T-.018)*smooth01((ny-.36)/.1);    // shaved sides, a long top
+    else if(S.profile==='mohawk'){ if(ax>.42) continue; T=S.T*(1-(ax/.42)**4)+.02; } // a strip down the middle only
+    const t=T*(.3+.7*smooth01(d/.16))+.012, rx=P[i*3]-C[0], ry=P[i*3+1]-C[1], rz=P[i*3+2]-C[2], rl=Math.hypot(rx,ry,rz)||1;
     let dx=N[i*3]*(1-S.round)+rx/rl*S.round, dy=N[i*3+1]*(1-S.round)+ry/rl*S.round, dz=N[i*3+2]*(1-S.round)+rz/rl*S.round; const dl=Math.hypot(dx,dy,dz)||1;
     scalp[i]=push(P[i*3]+dx/dl*t, P[i*3+1]+dy/dl*t, P[i*3+2]+dz/dl*t, sIdx(i), sWt(i)); }
   for(let t=0;t<E;t+=3){ const a=scalp[TRI[t]], b=scalp[TRI[t+1]], c=scalp[TRI[t+2]]; if(a>=0&&b>=0&&c>=0) IDX.push(a,b,c); }
@@ -1581,15 +1727,17 @@ function buildHair(){
     return best<0?null:[V[scalp[best]*3],V[scalp[best]*3+1],V[scalp[best]*3+2]]; };
   // --- hanging curtain (bob, long): a closed slab from temple round the back to temple
   if(S.curtain){
-    const cols=30, rows=22, th=.13, f0=1.05, yEnd=C[1]+S.curtain*R, outer=[], inner=[];
+    const cols=30, rows=22, th=.13*vol, f0=1.05, yEnd=C[1]+S.curtain*R, outer=[], inner=[], fl=(S.flare||0)*vol;
     for(let j=0;j<=cols;j++){ const phi=f0+(2*Math.PI-2*f0)*j/cols, top=capPoint(phi>Math.PI?phi-2*Math.PI:phi,.06); if(!top){ outer.push(null); continue; }
       const dirx=top[0]-C[0], dirz=top[2]-C[2], dl=Math.hypot(dirx,dirz)||1, ux=dirx/dl, uz=dirz/dl, oc=[], ic=[];
       // long hair: full length down the back, shorter at the sides so it falls behind the shoulders instead of over them
       const aphi=Math.abs(phi>Math.PI?phi-2*Math.PI:phi), yE=S.curtain<-2?C[1]+R*(-1.5+(S.curtain+1.5)*smooth01((aphi-1.7)/.9)):yEnd;
       let prev=[top[0]-ux*th*.6, top[1], top[2]-uz*th*.6];
       for(let r=0;r<=rows;r++){ const y=top[1]+(yE-top[1])*r/rows, tuck=S.curtain>-2?.12*smooth01((r/rows-.75)/.25):0;
-        const p=keepOut([prev[0]-ux*tuck*.3, y, prev[2]-uz*tuck*.3],.05,[ux,uz]); prev=[p[0],p[1],p[2]];
-        ic.push(pushW(p)); oc.push(pushW([p[0]+ux*th*(1-.5*tuck), p[1], p[2]+uz*th*(1-.5*tuck)])); }
+        const spread=fl*.1*R*smooth01(r/rows*1.4); // full styles widen toward the ends
+        const p=keepOut([prev[0]-ux*tuck*.3+ux*spread/rows, y, prev[2]-uz*tuck*.3+uz*spread/rows],.05,[ux,uz]); prev=[p[0],p[1],p[2]];
+        const tk=th*(1-.5*tuck)*(1+fl*.6*r/rows);
+        ic.push(pushW(p)); oc.push(pushW([p[0]+ux*tk, p[1], p[2]+uz*tk])); }
       outer.push(oc); inner.push(ic); }
     for(let j=0;j<cols;j++){ const A=outer[j], B=outer[j+1], a=inner[j], b=inner[j+1]; if(!A||!B||!a||!b) continue;
       for(let r=0;r<rows;r++){ IDX.push(A[r],A[r+1],B[r+1], A[r],B[r+1],B[r]);  // outside
@@ -1598,17 +1746,19 @@ function buildHair(){
     for(const [j,s] of [[0,1],[cols,-1]]){ const A=outer[j], a=inner[j]; if(!A||!a) continue; for(let r=0;r<rows;r++) if(s>0) IDX.push(A[r],a[r],a[r+1], A[r],a[r+1],A[r+1]); else IDX.push(A[r],a[r+1],a[r], A[r],A[r+1],a[r+1]); }
   }
   // --- ponytail: a tapered tube from the back of the head, falling down the back
-  if(S.tail){
-    const start=capPoint(Math.PI,.15); if(start){
-      const seg=12, rings=16, path=[]; let p=[start[0],start[1],start[2]-.12*R];
-      for(let r=0;r<=rings;r++){ const t=r/rings; const q=r<3?[p[0], p[1]-.12*R, p[2]-.12*R]:[p[0], p[1]-.22*R, p[2]-.02*R];
+  const tails2=(S.tails||[]).length>1;
+  for(const [tphi,tny,tr] of S.tails||[]){
+    const start=capPoint(tphi,tny); if(start){
+      let ux=start[0]-C[0], uz=start[2]-C[2]; const ul=Math.hypot(ux,uz)||1; ux/=ul; uz/=ul; // out from the head where the tail is tied
+      const seg=12, rings=tr, path=[]; let p=[start[0]+ux*.12*R,start[1],start[2]+uz*.12*R];
+      for(let r=0;r<=rings;r++){ const t=r/rings; const out=tails2?.06:.12, q=r<3?[p[0]+ux*out*R, p[1]-.12*R, p[2]+uz*out*R]:[p[0]+ux*(tails2?0:.02)*R, p[1]-.22*R, p[2]+uz*(tails2?0:.02)*R];
         p=r?keepOut(q,.28*R*(1-.55*t)+.04):p; path.push(p.slice()); }
       const ringIx=[];
       for(let r=0;r<=rings;r++){ const t=r/rings, c=path[r], nx=path[Math.min(rings,r+1)], pv=path[Math.max(0,r-1)];
         const tg=[nx[0]-pv[0],nx[1]-pv[1],nx[2]-pv[2]], tl=Math.hypot(...tg)||1; tg[0]/=tl; tg[1]/=tl; tg[2]/=tl;
         let ax=[1,0,0]; const d=ax[0]*tg[0]; ax=[ax[0]-d*tg[0],-d*tg[1],-d*tg[2]]; const al=Math.hypot(...ax); ax=ax.map(v=>v/al);
         const bx=[tg[1]*ax[2]-tg[2]*ax[1], tg[2]*ax[0]-tg[0]*ax[2], tg[0]*ax[1]-tg[1]*ax[0]];
-        const rad=R*(r===0?.2:.3*(1-.7*t)*(r<2?.8:1)), ring=[];
+        const rad=R*vol*(tails2?.8:1)*(r===0?.2:.3*(1-.7*t)*(r<2?.8:1)), ring=[];
         for(let k=0;k<seg;k++){ const a=k/seg*Math.PI*2, ca=Math.cos(a)*rad, sa=Math.sin(a)*rad; ring.push(pushW([c[0]+ax[0]*ca+bx[0]*sa, c[1]+ax[1]*ca+bx[1]*sa, c[2]+ax[2]*ca+bx[2]*sa])); }
         ringIx.push(ring); }
       for(let r=0;r<rings;r++) for(let k=0;k<seg;k++){ const a=ringIx[r][k], b=ringIx[r][(k+1)%seg], c=ringIx[r+1][(k+1)%seg], d=ringIx[r+1][k]; IDX.push(a,b,c, a,c,d); }
@@ -1616,9 +1766,9 @@ function buildHair(){
     }
   }
   // --- bun: a ball on the back of the crown
-  if(S.bun){
-    const base=capPoint(Math.PI,.55); if(base){
-      const rad=.36*R, dx=base[0]-C[0], dy=base[1]-C[1], dz=base[2]-C[2], dl=Math.hypot(dx,dy,dz)||1, c=[base[0]+dx/dl*rad*.7, base[1]+dy/dl*rad*.7, base[2]+dz/dl*rad*.7];
+  for(const [bphi,bny,br] of S.buns||[]){
+    const base=capPoint(bphi,bny); if(base){
+      const rad=br*R*vol, dx=base[0]-C[0], dy=base[1]-C[1], dz=base[2]-C[2], dl=Math.hypot(dx,dy,dz)||1, c=[base[0]+dx/dl*rad*.7, base[1]+dy/dl*rad*.7, base[2]+dz/dl*rad*.7];
       const la=10, lo=14, idx=[];
       for(let a=0;a<=la;a++){ const th=a/la*Math.PI, row=[]; for(let b=0;b<lo;b++){ const ph=b/lo*Math.PI*2; row.push(push(c[0]+rad*Math.sin(th)*Math.cos(ph), c[1]+rad*Math.cos(th), c[2]+rad*Math.sin(th)*Math.sin(ph), headW[0], headW[1])); } idx.push(row); }
       for(let a=0;a<la;a++) for(let b=0;b<lo;b++){ const p=idx[a][b], q=idx[a][(b+1)%lo], r=idx[a+1][(b+1)%lo], s=idx[a+1][b]; IDX.push(p,q,r, p,r,s); }
@@ -1630,17 +1780,30 @@ function buildHair(){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(NI),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(new Float32Array(WI),4));
   geo.setIndex(IDX); geo.computeVertexNormals();
-  if(!HAIR.mat){ HAIR.mat=skinMat.clone(); const u=HAIR.mat.uniforms, su=skinMat.uniforms; u.lightDir=su.lightDir; u.mode=su.mode; u.edge=su.edge; u.outline=su.outline; }
+  hairMeshes(geo);
+}
+function hairMeshes(geo,card){
+  if(!HAIR.mat){ HAIR.mat=skinMat.clone(); const u=HAIR.mat.uniforms, su=skinMat.uniforms; u.lightDir=su.lightDir; u.mode=su.mode; u.edge=su.edge; u.outline=su.outline;
+    const cu={...u, map:{value:null}, cut:{value:.5}, lines:{value:0}, lineCol:lineMat.uniforms.color};   // card materials share the hair and line uniforms, so colour and line changes reach them
+    HAIR.cardMat=new THREE.ShaderMaterial({vertexShader:VS_UV, fragmentShader:FS_RAMP_A, side:THREE.DoubleSide, uniforms:cu});
+    HAIR.cardLine=new THREE.ShaderMaterial({vertexShader:VS_UV, fragmentShader:FS_FLAT_A, side:THREE.BackSide, uniforms:{outline:lineMat.uniforms.outline, color:lineMat.uniforms.color, map:cu.map, cut:cu.cut}}); }
   hairUniforms();
   const skel=H3.mesh.skeleton;
-  HAIR.mesh=new THREE.SkinnedMesh(geo,HAIR.mat); HAIR.line=new THREE.SkinnedMesh(geo,lineMat);
-  for(const m of [HAIR.mesh,HAIR.line]){ m.frustumCulled=false; m.position.copy(H3.mesh.position); H3.pivot.add(m); m.updateMatrixWorld(true); m.bind(skel,H3.mesh.bindMatrix); }
+  if(card){ HAIR.cardMat.uniforms.map.value=card.tex; HAIR.cardMat.uniforms.cut.value=card.cut; HAIR.cardMat.uniforms.lines.value=card.strands?1:0; HAIR.cardMat.side=card.twoSided?THREE.DoubleSide:THREE.FrontSide; HAIR.cardMat.needsUpdate=true; }
+  HAIR.mesh=new THREE.SkinnedMesh(geo,card?HAIR.cardMat:HAIR.mat); HAIR.line=new THREE.SkinnedMesh(geo,card?HAIR.cardLine:lineMat);
+  if(geo.userData.under) HAIR.under=new THREE.SkinnedMesh(geo.userData.under,HAIR.mat);
+  if(card&&card.noLine) HAIR.line.visible=false;
+  for(const m of [HAIR.mesh,HAIR.line,HAIR.under].filter(Boolean)){ m.frustumCulled=false; m.position.copy(H3.mesh.position); H3.pivot.add(m); m.updateMatrixWorld(true); m.bind(skel,H3.mesh.bindMatrix); }
 }
 { const st_=$('hairStyle'), sc=$('hairColor');
-  for(const [v,t] of HAIR_STYLES){ const o=document.createElement('option'); o.value=v; o.textContent=t; st_.append(o); }
+  const fill=()=>{ const f=$('hairFor').value, keep=HAIR.style; st_.textContent=''; const grp={};
+    for(const [v,t,gn] of HAIR_STYLES){ if(f!=='all' && hairFor(v)!==f && v!==keep) continue; let g=grp[gn]; if(!g){ g=grp[gn]=document.createElement('optgroup'); g.label=gn; st_.append(g); } const o=document.createElement('option'); o.value=v; o.textContent=t; g.append(o); }
+    if(keep) st_.value=keep; };
+  fill(); HAIR.fill=fill; $('hairFor').onchange=fill;
+  $('hairVol').oninput=e=>{ HAIR.vol=e.target.value/100; $('hairVolV').textContent=e.target.value<85?'narrow':e.target.value>115?'wide':'normal'; if(H3.ok){ buildHair(); drawPv(); } };
   for(const [v,t] of HAIR_COLORS){ const o=document.createElement('option'); o.value=v; o.textContent=t; sc.append(o); }
   sc.value=HAIR.color;
-  const syncStyle=()=>{ st_.value=HAIR.style??(H3.sex==='male'?'short':'bob'); };
+  const syncStyle=()=>{ fill(); st_.value=HAIR.style??(H3.sex==='male'?'short':'bob'); };
   syncStyle(); HAIR.sync=syncStyle;
   st_.onchange=()=>{ HAIR.style=st_.value; HAIR.userSet=true; if(H3.ok){ buildHair(); drawPv(); } };
   sc.onchange=()=>{ HAIR.color=sc.value; $('hairPick').value=HAIR.color.toLowerCase(); hairUniforms(); drawPv(); };
@@ -2238,7 +2401,7 @@ $('tplFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new
 window.addEventListener('resize',()=>{ sizeEd(); fit(); drawEd(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{ drawEd(); drawPv(); });
 sizeEd(); resetFigure(); fit(); update(); restoreModels();
-window.__s2p = {st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
+window.__s2p = {HAIR, st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
 </script>
 </body>
 </html>

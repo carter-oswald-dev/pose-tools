@@ -23,6 +23,8 @@ models/
   instanthmr-small.onnx.gz.part1     (each under GitHub's 25 MB upload limit)
   mhr-body.onnx                    MHR body graph used with InstantHMR
   LICENSE-SAM.txt                  licence for the InstantHMR weights
+  hair/*.json, hair/*.png          detailed hair meshes (✦ styles) and their cut-out masks, converted from MakeHuman proxies;
+                                   the hair list has a Men's / Women's filter
 ```
 
 The page loads the model files from `models/` the first time you use Detect pose or Match 3D body. The InstantHMR network's weights are rounded to 8 significant bits and gzipped to halve the download; the results are the same to within a few millimetres.
@@ -44,4 +46,4 @@ The page also loads three.js, the MediaPipe script and ONNX Runtime Web from the
 - [MediaPipe](https://ai.google.dev/edge/mediapipe) pose and hand models and engine — Apache 2.0, Google.
 - [InstantHMR](https://github.com/mohamdev/InstantHMR) network weights and `mhr-body.onnx` — **SAM License** (Meta), full text in `models/LICENSE-SAM.txt`. The small network is for **non-commercial use only**, and the licence forbids military, weapons, nuclear and espionage uses. The MHR body model itself is Apache 2.0 (Meta).
 - [three.js](https://threejs.org/) r150 and [ONNX Runtime Web](https://onnxruntime.ai/) — MIT.
-- Hair is generated procedurally from the body's scalp.
+- Hair: the plain styles are generated from the body's scalp. The ✦ styles are converted from the MakeHuman community [Hair 01 asset pack](http://www.makehumancommunity.org/), listed there as CC0. Authors: MargaretToigo (the six bobs), Cortu (long with straight bangs), culturalibre (short side part; short textured, after an original by swift502), littleright (bob cut), o4saken with edits by punkduck (long, side-swept), Elvaerwyn (the three braids, after MakeHuman Braid 01; Spiky quiff, from the [Hair 02 pack](https://static.makehumancommunity.org/assets/assetpacks/hair02.html), CC-BY) and RehmanPolanski (bun, after MakeHuman Ponytail 01). The men's short crop, classic short, short taper, side-swept fringe, long straight and low ponytail are MakeHuman's own hair from the [system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (CC0); some were re-fitted to the body from MakeHuman's base mesh (CC0). Thank you all.
