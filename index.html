@@ -235,6 +235,7 @@ body.fsOpen{overflow:hidden}
         <div class="toneStrip" id="toneStrip" aria-hidden="true"></div>
         <label for="hairStyle">Hair</label>
         <div class="row"><select id="hairFor" aria-label="Show hair styles for" title="Show hair styles for"><option value="all">All styles</option><option value="m">Men's</option><option value="f">Women's</option></select><select id="hairStyle" aria-label="Hair style" style="max-width:100%"></select><select id="hairColor" aria-label="Hair colour"></select><input type="color" id="hairPick" value="#3b2a20" aria-label="Custom hair colour" title="Custom hair colour" style="width:40px;height:34px;padding:2px;border:1px solid var(--line);border-radius:5px;background:transparent"></div>
+        <div class="row"><label for="eyeColor">Eyes</label><select id="eyeColor" aria-label="Eye colour"></select></div>
         <div><label for="hairVol">Hair volume <span class="val" id="hairVolV">normal</span></label><input type="range" id="hairVol" min="60" max="170" value="100"></div>
         <details id="faceBox" open><summary>Face expression <span class="val" id="faceSum">neutral</span></summary>
           <div id="faceSliders"></div>
@@ -877,19 +878,22 @@ uniform float outline;
 attribute float suit;
 attribute vec4 seamA;
 attribute vec4 seamB;
+attribute vec3 eyeDir;
+attribute float lineCut;
 varying vec3 vN;
+varying vec3 vEye;
 varying float vSuit;
 varying vec4 vSeamA;
 varying vec4 vSeamB;
 void main(){
-  vSuit = suit; vSeamA = seamA; vSeamB = seamB;
+  vSuit = suit; vSeamA = seamA; vSeamB = seamB; vEye = eyeDir;
   #include <skinbase_vertex>
   #include <beginnormal_vertex>
   #include <skinnormal_vertex>
   #include <begin_vertex>
   #include <skinning_vertex>
   vec3 nrm = normalize(objectNormal);
-  transformed += nrm * outline;
+  transformed += nrm * outline * (1.0 - lineCut);
   vN = normalize(normalMatrix * nrm);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
 }`;
@@ -945,6 +949,36 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 const FS_FLAT = `uniform vec3 color; void main(){ gl_FragColor = vec4(color, 1.0); }`;
+// eyes: white, iris and pupil drawn from the direction out of each eyeball's centre, so the iris stays a clean circle on the low-poly eye
+// and turns with the eye; shaded with the same shading mode as the skin
+const FS_EYE = `
+uniform vec3 color;
+uniform vec3 lightDir;
+uniform float edge;
+uniform int mode;
+uniform vec3 iris;
+uniform vec3 irisDark;
+uniform vec3 sclera;
+varying vec3 vN;
+varying vec3 vEye;
+void main(){
+  if(length(vEye) < 0.5){ gl_FragColor = vec4(color, 1.0); return; }
+  vec3 e = normalize(vEye); float a = acos(clamp(e.z, -1.0, 1.0));   // angle from the eye's forward axis
+  vec3 n = normalize(vN); float d = dot(n, normalize(lightDir));
+  float lit = mode == 2 ? floor(clamp(d*0.5+0.5, 0.0, 0.9999)*9.0)/8.0 : (mode == 3 ? pow(clamp(d*0.5+0.5, 0.0, 1.0), 1.25) : (d > edge ? 1.0 : 0.0));
+  vec3 c;
+  if(a < 0.14) c = vec3(0.035);                                         // pupil
+  else if(a < 0.42){ float t = (a - 0.14)/0.28;                         // iris: darker near the pupil and in a ring at its edge
+    c = mix(irisDark, iris, smoothstep(0.0, 0.55, t)); c = mix(c, irisDark*0.55, smoothstep(0.8, 1.0, t)); }
+  else c = sclera;
+  if(mode == 3){ float l = dot(c, vec3(0.299, 0.587, 0.114)); c = vec3((0.10 + 0.90*lit) * (0.12 + 0.88*l)); }   // light eyes stay lighter grey than dark eyes
+  else c *= mix(0.62, 1.0, lit);
+  if(mode == 1 || mode == 3){ vec3 h = normalize(normalize(lightDir) + vec3(0.0, 0.0, 1.0)); if(dot(n, h) > 0.988 && a < 0.62) c = vec3(1.0); }   // catchlight
+  gl_FragColor = vec4(c, 1.0);
+}`;
+const EYE_COLORS=[['#4a2c18','Dark brown'],['#7a4a26','Brown'],['#8f7a3e','Hazel'],['#b07a2a','Amber'],['#5f8a50','Green'],['#5a86b8','Blue'],['#8f9aa6','Grey']];
+const EYES={color:'#7a4a26'};
+function eyeUniforms(){ if(!eyeMat?.uniforms?.iris) return; const u=eyeMat.uniforms; u.iris.value=hexRGB(EYES.color); u.irisDark.value=hexRGB(deepen(EYES.color,.55)); }
 // hair cards: the same shading, cut out by the hair texture's alpha, lit from both sides
 const VS_UV = VS.replace('varying vec3 vN;','varying vec3 vN;\nvarying vec2 vUv;').replace('vN = normalize','vUv = uv;\n  vN = normalize');
 const FS_RAMP_A = FS_RAMP.replace('varying vec3 vN;','varying vec3 vN;\nvarying vec2 vUv;\nuniform sampler2D map;\nuniform float cut;')
@@ -1077,6 +1111,8 @@ $('randPerson').onclick=()=>{
   const own=Math.random()<.9?(g?'m':'f'):null;   // now and then a cut from the other list
   HAIR.style=pick(HAIR_STYLES.map(x=>x[0]).filter(x=>x!=='none' && (!own || hairFor(x)===own))); HAIR.userSet=true; HAIR.fill?.(); $('hairStyle').value=HAIR.style;
   HAIR.color=pick(HAIR_COLORS)[0]; $('hairColor').value=HAIR.color; $('hairPick').value=HAIR.color.toLowerCase(); hairUniforms();
+  { const dark=(()=>{ const c=H3.skin[4]||'#c08060'; return (parseInt(c.slice(1,3),16)*.3+parseInt(c.slice(3,5),16)*.59+parseInt(c.slice(5,7),16)*.11)<150; })();   // brown eyes are by far the most common, almost universal with darker skin
+    const w=dark?[45,40,8,4,1,1,1]:[18,22,14,6,12,20,8]; let r=Math.random()*w.reduce((a,b)=>a+b), k=0; while((r-=w[k])>0) k++; EYES.color=EYE_COLORS[k][0]; $('eyeColor').value=EYES.color; eyeUniforms(); }
   const hv=Math.round(R(80,130)); $('hairVol').value=hv; HAIR.vol=hv/100; $('hairVolV').textContent=hv<85?'narrow':hv>115?'wide':'normal';
   syncModSliders(); bodyChanged('kg');
 };
@@ -1387,7 +1423,7 @@ function initBody(){
     H3.scene=new THREE.Scene(); H3.camera=new THREE.PerspectiveCamera(28,4/5,1,400);
     H3.pivot=new THREE.Group(); H3.scene.add(H3.pivot);
     skinMat=new THREE.ShaderMaterial({extensions:{derivatives:true}, vertexShader:VS, fragmentShader:FS_RAMP, uniforms:{suitOn:{value:0}, suitCol:{value:[0,0,0].map(()=>new THREE.Vector3())}, trimCol:{value:[0,0].map(()=>new THREE.Vector3())}, seamCol:{value:hexRGB('#1a1a1a')}, outline:{value:0}, ramp:{value:H3.skin.map(hexRGB)}, lightDir:{value:new THREE.Vector3(-.45,.55,.7)}, shadowCol:{value:hexRGB(H3.skin[0])}, edge:{value:H3.edge}, mode:{value:H3.shade}}});
-    eyeMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, uniforms:{outline:{value:0}, color:{value:hexRGB('#4a3b35')}}});
+    { const su=skinMat.uniforms; eyeMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_EYE, uniforms:{outline:{value:0}, color:{value:hexRGB('#4a3b35')}, lightDir:su.lightDir, edge:su.edge, mode:su.mode, iris:{value:hexRGB(EYES.color)}, irisDark:{value:hexRGB(deepen(EYES.color,.55))}, sclera:{value:hexRGB('#f1ece4')}}}); }
     lineMat=new THREE.ShaderMaterial({vertexShader:VS, fragmentShader:FS_FLAT, side:THREE.BackSide, uniforms:{outline:{value:.035}, color:{value:hexRGB('#3a2b27')}}});
     buildBody();
     H3.ok=true; shadeUniforms(); suitUniforms();
@@ -1434,6 +1470,18 @@ function suitSeams(m,pos,tri,geo){ let y0=1e9,y1=-1e9; for(let i=0;i<HUMAN.n;i++
 function suitUniforms(){ if(!skinMat) return; const u=skinMat.uniforms, b=SUIT.color;
   u.suitOn.value=SUIT.on?1:0; u.suitCol.value=[deepen(b,.55),b,mixHex(b,'#ffffff',.18)].map(hexRGB); u.trimCol.value=[deepen(SUIT.trim,.5),SUIT.trim].map(hexRGB); u.seamCol.value=hexRGB(deepen(b,.8)); }
 const mixHex=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
+// each eye vertex -> unit direction from its eyeball's centre (the two eyes split by side)
+function eyeDirs(pos){ const nv=pos.length/3, D=new Float32Array(nv*3), n=HUMAN.n, c=[[0,0,0,0],[0,0,0,0]];
+  for(let i=HUMAN.n0??13380;i<n;i++){ const k=pos[i*3]>0?1:0; c[k][0]+=pos[i*3]; c[k][1]+=pos[i*3+1]; c[k][2]+=pos[i*3+2]; c[k][3]++; }
+  for(let i=HUMAN.n0??13380;i<n;i++){ const k=pos[i*3]>0?1:0, m=c[k][3]||1; let x=pos[i*3]-c[k][0]/m, y=pos[i*3+1]-c[k][1]/m, z=pos[i*3+2]-c[k][2]/m; const l=Math.hypot(x,y,z)||1; D[i*3]=x/l; D[i*3+1]=y/l; D[i*3+2]=z/l; }
+  return D; }
+// eyelid skin that sits against the eyeball gets a thinner outline, or the outline shell pokes through the eye as a dark line
+function eyeLineCut(pos){ const nv=pos.length/3, C=new Float32Array(nv), n=HUMAN.n, s0=HUMAN.n0??13380, c=[[0,0,0,0],[0,0,0,0]], R=[0,0];
+  for(let i=s0;i<n;i++){ const k=pos[i*3]>0?1:0; c[k][0]+=pos[i*3]; c[k][1]+=pos[i*3+1]; c[k][2]+=pos[i*3+2]; c[k][3]++; }
+  c.forEach(q=>{ const m=q[3]||1; q[0]/=m; q[1]/=m; q[2]/=m; });
+  for(let i=s0;i<n;i++){ const k=pos[i*3]>0?1:0; R[k]+=Math.hypot(pos[i*3]-c[k][0],pos[i*3+1]-c[k][1],pos[i*3+2]-c[k][2])/(c[k][3]||1); }
+  for(let i=0;i<s0;i++){ let cut=0; for(let k=0;k<2;k++){ if(!R[k]) continue; const d=Math.hypot(pos[i*3]-c[k][0],pos[i*3+1]-c[k][1],pos[i*3+2]-c[k][2])/R[k]; const t=Math.min(1,Math.max(0,(1.45-d)/.4)); cut=Math.max(cut,t*t*(3-2*t)*.85); } C[i]=cut; }
+  return C; }
 function buildBody(){
   if(H3.mesh){ H3.pivot.remove(H3.mesh); H3.pivot.remove(H3.outline); H3.mesh.geometry.dispose(); }
   const pos=SH.cur.pos; H3.head=SH.cur.head; H3.tail=SH.cur.tail;
@@ -1443,6 +1491,7 @@ function buildBody(){
   geo.setAttribute('skinIndex',new THREE.BufferAttribute(new Uint16Array(dec(HUMAN.si,Uint8Array)),4));
   geo.setAttribute('skinWeight',new THREE.BufferAttribute(Float32Array.from(dec(HUMAN.sw,Uint8Array),v=>v/255),4));
   geo.computeVertexNormals();
+  geo.setAttribute('eyeDir',new THREE.BufferAttribute(eyeDirs(pos),3)); geo.setAttribute('lineCut',new THREE.BufferAttribute(eyeLineCut(pos),1));
   const sm=suitMask(geo,pos.length/3); geo.setAttribute('suit',new THREE.BufferAttribute(sm,1)); { const P8=suitSeams(sm,pos,dec(HUMAN.tri,Uint16Array),geo), nv=sm.length, a=new Float32Array(nv*4).fill(99), b=new Float32Array(nv*4).fill(99);
     for(let i=0;i<HUMAN.n;i++) for(let k=0;k<4;k++){ a[i*4+k]=P8[i*8+k]; b[i*4+k]=P8[i*8+4+k]; }
     geo.setAttribute('seamA',new THREE.BufferAttribute(a,4)); geo.setAttribute('seamB',new THREE.BufferAttribute(b,4)); }
@@ -1456,7 +1505,7 @@ function buildBody(){
   H3.mesh.position.copy(H3.center).negate();
   H3.pivot.add(H3.mesh); H3.mesh.updateMatrixWorld(true);
   const skel=new THREE.Skeleton(H3.bones); H3.mesh.bind(skel);
-  H3.outline=new THREE.SkinnedMesh(geo,lineMat); H3.outline.frustumCulled=false; H3.outline.position.copy(H3.mesh.position);
+  H3.outline=new THREE.SkinnedMesh(geo,[lineMat, H3.noLine??=new THREE.MeshBasicMaterial({visible:false})]); /* no outline round the eyeballs */ H3.outline.frustumCulled=false; H3.outline.position.copy(H3.mesh.position);
   H3.pivot.add(H3.outline); H3.outline.updateMatrixWorld(true); H3.outline.bind(skel, H3.mesh.bindMatrix);
   H3.size=geo.boundingBox.getSize(new THREE.Vector3());
   addPalmMarkers();
@@ -2267,6 +2316,8 @@ $('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent ba
 $('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
 { const box=$('faceSliders'); for(const [k,t] of FACE_CTL){ const d=document.createElement('div'); d.innerHTML=`<label for="fc_${k}">${t} <span class="val" id="fcv_${k}">0%</span></label><input type="range" id="fc_${k}" min="0" max="100" value="0">`; box.append(d);
     d.querySelector('input').oninput=e=>{ const v=+e.target.value/100, c=FACE_CTL.find(x=>x[0]===k); for(const [u,w] of c[2]) FACE.w[u]=v*w; faceChanged(); }; } }
+for(const [v,t] of EYE_COLORS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('eyeColor').append(o); }
+$('eyeColor').value=EYES.color; $('eyeColor').onchange=()=>{ EYES.color=$('eyeColor').value; eyeUniforms(); drawPv(); };
 $('faceNeutral').onclick=()=>{ FACE.w={}; if(st.F){ if(st.F.base) st.F.base={m:faceMetrics(st.F.pts), w:{}}; else { const t=faceTemplate(); if(t) st.F.pts=t; } } faceChanged(); FE.fit=true; drawFaceEd(); };
 $('faceBtn').onclick=()=>detectFace(); $('faceDetect2').onclick=()=>detectFace();
 // clothed is the default; one flag drives both buttons (side panel and full-screen bar)
@@ -2465,6 +2516,8 @@ if(document.querySelector('main.clock-only')){
   const ti=Math.floor(Math.random()*TONES.length); $('tone').value=String(ti); setSkin(TONES[ti].ramp);
   HAIR.style=pick(['buzz','short','bob','ponytail','bun']); HAIR.userSet=true; $('hairStyle').value=HAIR.style;
   HAIR.color=pick(HAIR_COLORS)[0]; $('hairColor').value=HAIR.color; $('hairPick').value=HAIR.color.toLowerCase(); hairUniforms();
+  { const dark=(()=>{ const c=H3.skin[4]||'#c08060'; return (parseInt(c.slice(1,3),16)*.3+parseInt(c.slice(3,5),16)*.59+parseInt(c.slice(5,7),16)*.11)<150; })();   // brown eyes are by far the most common, almost universal with darker skin
+    const w=dark?[45,40,8,4,1,1,1]:[18,22,14,6,12,20,8]; let r=Math.random()*w.reduce((a,b)=>a+b), k=0; while((r-=w[k])>0) k++; EYES.color=EYE_COLORS[k][0]; $('eyeColor').value=EYES.color; eyeUniforms(); }
   setTimeout(()=>{ clockOn(true); if(PH.on) $('jointBtn').click(); },300);
 }
 // ---------------- guided match: pick the closest of a few small renders, biggest differences first ----------------
