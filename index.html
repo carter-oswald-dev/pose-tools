@@ -500,7 +500,7 @@ async function detect(){
     if(!pr.landmarks?.length){ status('No figure found in this drawing. Drag the dots onto it by hand instead; the depth tools still work.','bad'); return; }
     const hands = (hr.landmarks||[]).map((lm,i)=>({lm, wl:hr.worldLandmarks?.[i]}));
     const nh = applyDetection(pr.landmarks[0], pr.worldLandmarks?.[0], hands);
-    let faceNote=''; try{ if(!models.face) models.face=await siteFile('models/face_landmarker.task'); if(models.face){ mp.face ??= await create(mp.m.FaceLandmarker, models.face, {numFaces:1, outputFaceBlendshapes:true}); const fr=mp.face.detect(st.imgCanvas); if(fr.faceBlendshapes?.length){ setFaceFromBlendshapes(fr.faceBlendshapes[0].categories); if(fr.faceLandmarks?.[0]) setFacePointsFromLandmarks(fr.faceLandmarks[0]); faceNote=`, face: ${$('faceSum').textContent}`; } } }catch(e){ console.warn('face',e); }
+    let faceNote=''; try{ if(!models.face) models.face=await siteFile('models/face_landmarker.task'); if(models.face){ mp.face ??= await create(mp.m.FaceLandmarker, models.face, {numFaces:1, outputFaceBlendshapes:true}); const got=await readFaceAnyStyle(), fr=got&&got.res; if(fr){ setFaceFromBlendshapes(fr.faceBlendshapes[0].categories); setFacePointsFromLandmarks(fr.faceLandmarks[0], got.map); faceNote=`, face: ${$('faceSum').textContent}`; } } }catch(e){ console.warn('face',e); }
     status(`Figure found${nh?`, with ${nh} hand${nh>1?'s':''}`:''}${faceNote}. Check each joint and drag any that landed wrong; fingers not detected use a relaxed hand.`,'ok');
   }catch(e){
     console.error(e);
@@ -2048,10 +2048,54 @@ function faceSummary(){ const on=FACE_CTL.map(([k,t])=>[t,faceCtlValue(k)]).filt
   $('faceSum').textContent=on.length?on.join(', '):'neutral'; }
 function syncFaceSliders(){ for(const [k] of FACE_CTL){ const v=Math.round(faceCtlValue(k)*100); $('fc_'+k).value=v; $('fcv_'+k).textContent=v+'%'; } faceSummary(); }
 function faceChanged(){ applyFace(); syncFaceSliders(); drawPv(); }
-function setFacePointsFromLandmarks(lm){ const pts={}; for(const [n,idx] of FPTS) pts[n]={x:lm[idx].x*st.W, y:lm[idx].y*st.H}; st.F={pts, base:{m:faceMetrics(pts), w:{...FACE.w}}}; faceToggle(true); }
+function setFacePointsFromLandmarks(lm, map){ map=map||{x:0,y:0,w:st.W,h:st.H}; const pts={}; for(const [n,idx] of FPTS) pts[n]={x:map.x+lm[idx].x*map.w, y:map.y+lm[idx].y*map.h}; st.F={pts, base:{m:faceMetrics(pts), w:{...FACE.w}}}; faceToggle(true); }
 function setFaceFromBlendshapes(cats){ FACE.w={};
   for(const c of cats){ const m=BS_MAP[c.categoryName]; if(!m) continue; for(const [u,k] of m) FACE.w[u]=Math.min(1,(FACE.w[u]||0)+c.score*k); }
   faceChanged(); }
+// The face model is trained on photos. Drawings and paintings work far more often when the face fills the frame and the
+// picture is cleaned up a little, so try a few views: the whole picture, then close crops around the head (from the body dots),
+// each as-is, with more contrast, and softened greyscale (which fills in hatching and line art).
+async function readFaceAnyStyle(){
+  // views to try: the whole picture, close crops around the head from the body dots, then windows across the picture (big ones first)
+  const regions=[{x:0,y:0,w:st.W,h:st.H}];
+  const P=st.P, ok=p=>p&&isFinite(p.x)&&p.x>=0&&p.y>=0&&p.x<=st.W&&p.y<=st.H;
+  if(ok(P.nose)&&ok(P.leftEye)&&ok(P.rightEye)){
+    const span=Math.max(Math.hypot(P.leftEye.x-P.rightEye.x,P.leftEye.y-P.rightEye.y)*2.4, ok(P.leftEar)&&ok(P.rightEar)?Math.hypot(P.leftEar.x-P.rightEar.x,P.leftEar.y-P.rightEar.y):0, 8);
+    for(const k of [2.2,3.4]){ const sz=span*k, cx=P.nose.x, cy=P.nose.y-span*.15; regions.push({x:cx-sz/2, y:cy-sz/2, w:sz, h:sz}); }
+  }
+  const LOOK={plain:'none', punchy:'contrast(1.5) saturate(1.2)', soft:'grayscale(1) blur(1.2px) contrast(1.8)', grey:'grayscale(1) contrast(2.2) brightness(1.1)'};
+  // greyscale matters for drawn faces with unusual skin (blue, yellow, green) and for marble, ink and pencil
+  const plan=[]; for(const r of regions) for(const l of ['plain','soft','punchy','grey']) plan.push([r,l]);
+  const m=Math.min(st.W,st.H);
+  for(const f of [.6,.42,.3,.21]){ const sz=m*f, step=sz*.45; for(let y=0;y+sz<=st.H+1;y+=step) for(let x=0;x+sz<=st.W+1;x+=step){ const r={x,y,w:sz,h:sz,g:1}; plan.push([r,'soft'],[r,'plain']); } }
+  const cv=document.createElement('canvas'), cx=cv.getContext('2d');
+  const look=(r,l,side)=>{ const sc=side/Math.max(r.w,r.h); cv.width=Math.max(16,Math.round(r.w*sc)); cv.height=Math.max(16,Math.round(r.h*sc));
+    cx.fillStyle='#fff'; cx.fillRect(0,0,cv.width,cv.height); cx.filter=LOOK[l]; cx.imageSmoothingQuality='high';
+    cx.drawImage(st.imgCanvas, -r.x*sc, -r.y*sc, st.W*sc, st.H*sc); cx.filter='none'; return mp.face.detect(cv); };
+  const toImg=(lm,r)=>FPTS.map(([,i])=>({x:r.x+lm[i].x*r.w, y:r.y+lm[i].y*r.h}));
+  // a real face gives the same points when looked at again close up; a face "seen" in rocks or texture drifts or vanishes
+  const check=(lm,r,l)=>{ const all=lm.map(p=>({x:r.x+p.x*r.w, y:r.y+p.y*r.h})); let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; for(const p of all){ x0=Math.min(x0,p.x); y0=Math.min(y0,p.y); x1=Math.max(x1,p.x); y1=Math.max(y1,p.y); }
+    const size=Math.max(x1-x0,y1-y0); if(size<Math.max(12,m*.06)) return null; let rr, again=null;   // specks the size of a fingernail are texture, not the figure's face
+    for(const [k,l2] of [[2.4,l],[3.4,l],[2.4,'soft'],[3.4,'soft']]){ const sz=size*k; rr={x:(x0+x1)/2-sz/2, y:(y0+y1)/2-sz/2, w:sz, h:sz}; again=look(rr,l2,384); tries++; if(again.faceLandmarks?.length) break; again=null; }
+    if(!again) return null;
+    const a=toImg(lm,r), b=toImg(again.faceLandmarks[0],rr); let d=0; for(let k=0;k<a.length;k++) d+=Math.hypot(a[k].x-b[k].x,a[k].y-b[k].y);
+    return {drift:d/a.length/size, size, res:again, map:rr, look:l}; };
+  let best=null, tries=0, firstSeen=null;   // firstSeen: a face that didn't pass the close-up re-check, used only if nothing better turns up
+  for(const [r,l] of plan){
+    if(tries>=160) break;
+    if(tries && tries%10===0){ status(`Looking for a face… (${tries} views tried)`); await new Promise(res=>setTimeout(res,0)); }
+    const res=look(r,l,r===regions[0]?Math.min(1024,Math.max(r.w,r.h)):(r.g?384:512)); tries++;
+    if(!(res.faceBlendshapes?.length && res.faceLandmarks?.length)) continue;
+    const c=check(res.faceLandmarks[0],r,l);
+    if(!c){ const q=toImg(res.faceLandmarks[0],r); let a0=1e9,a1=-1e9,b0=1e9,b1=-1e9; for(const p of q){ a0=Math.min(a0,p.x); a1=Math.max(a1,p.x); b0=Math.min(b0,p.y); b1=Math.max(b1,p.y); } if(Math.max(a1-a0,b1-b0)>=m*.06) firstSeen ??= {res, map:r, look:l}; continue; }
+    if(c.drift>.09) continue;
+    const score=c.drift - .25*Math.min(1,c.size/m);   // steadier and bigger faces win
+    if(!best || score<best.score) best={...c, score, tries};
+    if(c.drift<.03 && c.size>m*.12) break;   // clearly a face: stop early
+  }
+  if(best) return {res:best.res, map:best.map, look:best.look, tries, sure:true};
+  return firstSeen && {...firstSeen, tries, sure:false};
+}
 async function detectFace(){
   if(!st.img){ status('Open a photo first, then press Detect face.','bad'); return; }
   try{
@@ -2062,9 +2106,9 @@ async function detectFace(){
     await loadMP();
     mp.face ??= await create(mp.m.FaceLandmarker, models.face, {numFaces:1, outputFaceBlendshapes:true});
     status('Reading the face…');
-    const r=mp.face.detect(st.imgCanvas);
-    if(!r.faceBlendshapes?.length){ status('No face found in this picture. You can still set the expression with the sliders under Face expression.','bad'); return false; }
-    setFaceFromBlendshapes(r.faceBlendshapes[0].categories); if(r.faceLandmarks?.[0]) setFacePointsFromLandmarks(r.faceLandmarks[0]);
+    const got=await readFaceAnyStyle();
+    if(!got){ status('No face found, even close up. Cartoon faces (big eyes, simplified features) often defeat the model: tick Edit face to place the face points by hand, or use the Face expression sliders.','bad'); return false; }
+    const r=got.res; setFaceFromBlendshapes(r.faceBlendshapes[0].categories); setFacePointsFromLandmarks(r.faceLandmarks[0], got.map);
     status(`Face read: ${$('faceSum').textContent}. Adjust it with the Face expression sliders if needed.`,'ok'); return true;
   }catch(e){ console.error(e); status(`The face detector couldn't start (${e.message||e}).`,'bad'); return false; }
 }
@@ -2637,7 +2681,7 @@ $('tplFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new
 window.addEventListener('resize',()=>{ sizeEd(); fit(); drawEd(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{ drawEd(); drawPv(); });
 sizeEd(); resetFigure(); fit(); update(); restoreModels();
-window.__s2p = {HAIR, FE, st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
+window.__s2p = {HAIR, FE, readFaceAnyStyle, getMP:()=>mp, st, applyDetection, convert, solveDepth, setMode, update, decodePmap, encodePmap, poseProblems, autoFix, H3, CR, PH, HANDLES, handleWorld, screenOf, dragHandleTo};
 </script>
 </body>
 </html>
