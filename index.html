@@ -32,6 +32,10 @@ aside{display:grid;gap:16px;min-width:0}
 h2{font:700 .95rem var(--display);margin:0}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button,select{font:500 .88rem var(--body);border-radius:5px;padding:8px 12px;cursor:pointer;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+#saveOffer{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;width:min(440px,calc(100vw - 32px));background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.25);display:grid;gap:8px;font:400 .9rem var(--body)}
+#saveOffer p{margin:0;overflow-wrap:anywhere}#saveOffer .sz,#saveOffer .hint{color:var(--muted)}#saveOffer .hint{font-size:.8rem}
+#saveOffer .btns{display:flex;flex-wrap:wrap;gap:8px}#saveOffer a{font:500 .88rem var(--body);border-radius:5px;padding:8px 12px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:var(--panel)}
+#saveOffer a.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button.icon{padding:8px 11px;font-family:var(--mono)}
 button:disabled{opacity:.45;cursor:not-allowed}
@@ -208,10 +212,11 @@ body.fsOpen{overflow:hidden}
           <div class="row"><button id="jointBtn" aria-pressed="true" title="Show joint handles on the body; drag one to bend that joint">Joints on</button>
           <button id="creaseBtn" aria-pressed="true" title="Ink lines at the navel and nipples, under the breasts on the female body, and along the pecs on the male body">Contours on</button>
           <button id="suitBtn" aria-pressed="true" class="clothed" title="Clothed by default: every body wears the same skin-tight suit. Turn off to show the bare body.">Clothed: on</button>
+          <button id="linesBtn" aria-pressed="true" title="All the dark ink: the outline round the body, hair and eyelids, the strand lines in long hair, and the contours. Turn off to see the shading on its own.">Lines: on</button>
           <button id="palmBtn" aria-pressed="true" title="Mark each palm with a P that can only be seen from the palm side">Palms: P on</button>
           <select id="sex" aria-label="Body"><option value="female">Female</option><option value="male">Male</option></select><button id="randPerson" title="Random sex, body, skin tone, hair style and hair colour">Random person</button></div>
         </div>
-        <div class="bodywrap" id="bodyWrap"><div class="fsbar"><button class="icon" id="fsBOut" aria-label="Zoom out">−</button><button class="icon" id="fsBFit" aria-label="Reset zoom">fit</button><button class="icon" id="fsBIn" aria-label="Zoom in">+</button><button id="fsBFront">Front</button><button id="fsBSide">Side</button><button id="fsBSuit" class="clothed" aria-pressed="true">Clothed: on</button><button id="fsBSave">Save image</button><button class="fsExit" id="fsBExit">Exit full screen</button></div><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
+        <div class="bodywrap" id="bodyWrap"><div class="fsbar"><button class="icon" id="fsBOut" aria-label="Zoom out">−</button><button class="icon" id="fsBFit" aria-label="Reset zoom">fit</button><button class="icon" id="fsBIn" aria-label="Zoom in">+</button><button id="fsBFront">Front</button><button id="fsBSide">Side</button><button id="fsBSuit" class="clothed" aria-pressed="true">Clothed: on</button><button id="fsBLines" aria-pressed="true">Lines: on</button><button id="fsBSave">Save image</button><button class="fsExit" id="fsBExit">Exit full screen</button></div><canvas id="dialCv" aria-hidden="true" hidden></canvas><canvas id="bodyCv" aria-label="3D body posed from the joints, drag to turn"></canvas><canvas id="labelCv" aria-hidden="true" hidden></canvas></div>
         <canvas id="pv" width="600" height="750" aria-label="3D stick preview of the converted pose, drag to turn" hidden></canvas>
         <div class="row" style="justify-content:space-between">
           <span class="status">Drag a joint dot to bend it; drag elsewhere to turn. Scroll or pinch to zoom; right-drag, Shift-drag or two fingers to pan.</span>
@@ -1432,6 +1437,7 @@ function initBody(){
 }
 // ---------------- bodysuit: one outfit for every body — a skin-tight one-piece with yellow trim at the collar, wrists and ankles, painted onto the skin so it fits every shape and pose ----------------
 // covers the torso, arms to the wrists and legs to the ankles; head, upper neck, hands and feet stay bare
+const LINES={on:true};   // dark ink outlines (body, hair, eyelids)
 const SUIT={on:true, color:'#1f2f4a', trim:'#e8b923'};   // the one outfit: navy with yellow panel lines
 const suitBone=nm=>/^(root|spine|neck01|clavicle|shoulder|upperarm|lowerarm|breast|pelvis|upperleg|lowerleg)/.test(nm);
 function suitMask(geo,nv){ const SI=geo.attributes.skinIndex, SW=geo.attributes.skinWeight, m=new Float32Array(nv), keep=HUMAN.bones.map(suitBone);
@@ -1656,7 +1662,7 @@ function buildCreases(pos){
   }
   if(CR.obj){ CR.obj.removeFromParent(); CR.obj.geometry.dispose(); }
   CR.obj=new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({color:new THREE.Color(.227,.169,.153), side:THREE.DoubleSide}));
-  CR.obj.frustumCulled=false; CR.obj.visible=CR.on; H3.mesh.add(CR.obj);
+  CR.obj.frustumCulled=false; CR.obj.visible=CR.on&&LINES.on; H3.mesh.add(CR.obj);
   if(CR.bandObj){ CR.bandObj.removeFromParent(); CR.bandObj.geometry.dispose(); }
   CR.bandObj=new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
   CR.bandObj.frustumCulled=false; CR.bandObj.visible=CR.on; H3.mesh.add(CR.bandObj);
@@ -1975,9 +1981,10 @@ function hairMeshes(geo,card){
     HAIR.cardLine=new THREE.ShaderMaterial({vertexShader:VS_UV, fragmentShader:FS_FLAT_A, side:THREE.BackSide, uniforms:{outline:lineMat.uniforms.outline, color:lineMat.uniforms.color, map:cu.map, cut:cu.cut}}); }
   hairUniforms();
   const skel=H3.mesh.skeleton;
-  if(card){ HAIR.cardMat.uniforms.map.value=card.tex; HAIR.cardMat.uniforms.cut.value=card.cut; HAIR.cardMat.uniforms.lines.value=card.strands?1:0; HAIR.cardMat.side=card.twoSided?THREE.DoubleSide:THREE.FrontSide; HAIR.cardMat.needsUpdate=true; }
+  if(card){ HAIR.cardMat.uniforms.map.value=card.tex; HAIR.cardMat.uniforms.cut.value=card.cut; HAIR.cardMat.uniforms.lines.value=card.strands&&LINES.on?1:0; HAIR.cardMat.side=card.twoSided?THREE.DoubleSide:THREE.FrontSide; HAIR.cardMat.needsUpdate=true; }
   HAIR.mesh=new THREE.SkinnedMesh(geo,card?HAIR.cardMat:HAIR.mat); HAIR.line=new THREE.SkinnedMesh(geo,card?HAIR.cardLine:lineMat);
   if(geo.userData.under) HAIR.under=new THREE.SkinnedMesh(geo.userData.under,HAIR.mat);
+  if(typeof applyLines==='function') applyLines();
   if(card&&card.noLine) HAIR.line.visible=false;
   for(const m of [HAIR.mesh,HAIR.line,HAIR.under].filter(Boolean)){ m.frustumCulled=false; m.position.copy(H3.mesh.position); H3.pivot.add(m); m.updateMatrixWorld(true); m.bind(skel,H3.mesh.bindMatrix); }
 }
@@ -2303,17 +2310,32 @@ $('showHands').addEventListener('change',e=>{ $('fsHands').checked=e.target.chec
 window.addEventListener('resize',()=>{ if($('bodyWrap').classList.contains('fs')) drawPv(); });
 $('jointBtn').onclick=()=>{ PH.on=!PH.on; $('jointBtn').setAttribute('aria-pressed',PH.on); $('jointBtn').textContent='Joints '+(PH.on?'on':'off'); drawPv(); };
 for(const m of ['body','stick']) $('v-'+m).onclick=()=>{ H3.mode=m; for(const k of ['body','stick']) $('v-'+k).setAttribute('aria-pressed',k===m); drawPv(); };
-$('saveImg').onclick=()=>{ // high-resolution PNG of the 3D view, transparent background, for drawing reference
+// Safari (and every iPhone/iPad browser) runs out of graphics memory on one huge WebGL canvas and reloads the page,
+// so the big image is drawn in screen-sized tiles and pieced together on an ordinary 2D canvas
+const WEBKIT=/AppleWebKit/.test(navigator.userAgent)&&!/Chrome|Chromium|CriOS|Edg|Android/.test(navigator.userAgent)||/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+$('saveImg').onclick=async()=>{ // high-resolution PNG of the 3D view, transparent background, for drawing reference
   if(!H3.ok||!SH.cur) return;
   const cv=$('bodyCv'), w=cv.clientWidth, h=cv.clientHeight, pr=H3.renderer.getPixelRatio(), v=$('imgSize').value;
-  // same framing as the view on screen, rendered at the chosen size (capped by what this graphics card can draw)
-  const gl=H3.renderer.getContext(), maxPx=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS), 8192);
-  let ratio=v.startsWith('h')?(+v.slice(1))/h:(+v)*(devicePixelRatio||1); ratio=Math.min(ratio, maxPx/Math.max(w,h));
+  let ratio=v.startsWith('h')?(+v.slice(1))/h:(+v)*(devicePixelRatio||1);
+  const maxArea=WEBKIT?16e6:60e6, maxSide=WEBKIT?8192:16384;   // Safari refuses canvases over about 16.7 million pixels
+  ratio=Math.min(ratio, maxSide/Math.max(w,h), Math.sqrt(maxArea/(w*h)));
   const W=Math.round(w*ratio), Hh=Math.round(h*ratio);
-  const was=PH.on; PH.on=false; H3.renderer.setPixelRatio(ratio); renderBody();
-  cv.toBlob(b=>{ PH.on=was; H3.renderer.setPixelRatio(pr); renderBody(); if(b){ save(b, `${H3.sex}-pose-reference-${W}x${Hh}.png`, 'image/png'); } });
+  status('Making the image…');
+  const out=document.createElement('canvas'); out.width=W; out.height=Hh; const g=out.getContext('2d');
+  if(!g){ status('This browser could not make an image that big. Pick a smaller size.','bad'); return; }
+  const was=PH.on; PH.on=false;
+  try{
+    const tw=cv.width, th=cv.height, nx=Math.ceil(W/tw), ny=Math.ceil(Hh/th);
+    for(let y=0;y<ny;y++) for(let x=0;x<nx;x++){
+      H3.camera.setViewOffset(W,Hh,x*tw,y*th,tw,th); renderBody();
+      g.drawImage(cv, 0,0,tw,th, x*tw,y*th,tw,th);
+      if((x+y)%4===3) await new Promise(r=>setTimeout(r,0));   // let the page breathe between tiles
+    }
+  } finally { H3.camera.clearViewOffset(); PH.on=was; renderBody(); }
+  out.toBlob(b=>{ out.width=out.height=0; if(!b){ status('This browser could not make an image that big. Pick a smaller size.','bad'); return; }
+    save(b, `${H3.sex}-pose-reference-${W}x${Hh}.png`, 'image/png'); }, 'image/png');
 };
-$('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
+$('creaseBtn').onclick=()=>{ CR.on=!CR.on; $('creaseBtn').setAttribute('aria-pressed',CR.on); $('creaseBtn').textContent='Contours '+(CR.on?'on':'off'); if(CR.obj) CR.obj.visible=CR.on&&LINES.on; if(CR.bandObj) CR.bandObj.visible=CR.on; if(CR.fillObj) CR.fillObj.visible=CR.on; drawPv(); };
 { const box=$('faceSliders'); for(const [k,t] of FACE_CTL){ const d=document.createElement('div'); d.innerHTML=`<label for="fc_${k}">${t} <span class="val" id="fcv_${k}">0%</span></label><input type="range" id="fc_${k}" min="0" max="100" value="0">`; box.append(d);
     d.querySelector('input').oninput=e=>{ const v=+e.target.value/100, c=FACE_CTL.find(x=>x[0]===k); for(const [u,w] of c[2]) FACE.w[u]=v*w; faceChanged(); }; } }
 for(const [v,t] of EYE_COLORS){ const o=document.createElement('option'); o.value=v; o.textContent=t; $('eyeColor').append(o); }
@@ -2323,6 +2345,11 @@ $('faceBtn').onclick=()=>detectFace(); $('faceDetect2').onclick=()=>detectFace()
 // clothed is the default; one flag drives both buttons (side panel and full-screen bar)
 const setClothed=on=>{ SUIT.on=on; for(const id of ['suitBtn','fsBSuit']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Clothed: '+(on?'on':'off'); } suitUniforms(); if(H3.ok){ buildBody(); } drawPv(); };
 $('suitBtn').onclick=()=>setClothed(!SUIT.on); $('fsBSuit').onclick=()=>setClothed(!SUIT.on);
+// ink outlines on or off: the outline materials are shared, so hiding them covers the body, hair and any rebuilt mesh
+function applyLines(){ const on=LINES.on;
+  if(lineMat) lineMat.visible=on; if(HAIR.cardLine) HAIR.cardLine.visible=on; if(typeof GQ!=='undefined'&&GQ.lmat) GQ.lmat.visible=on; if(CR.obj) CR.obj.visible=CR.on&&on; }
+const setLines=on=>{ LINES.on=on; for(const id of ['linesBtn','fsBLines']){ $(id).setAttribute('aria-pressed',on); $(id).textContent='Lines: '+(on?'on':'off'); } applyLines(); if(H3.ok) try{ buildHair(); }catch(e){ console.error(e); } drawPv(); };
+$('linesBtn').onclick=()=>setLines(!LINES.on); $('fsBLines').onclick=()=>setLines(!LINES.on);
 $('palmBtn').onclick=()=>{ H3.palms=!H3.palms; $('palmBtn').setAttribute('aria-pressed',H3.palms); $('palmBtn').textContent='Palms: P '+(H3.palms?'on':'off'); (H3.palmMarks||[]).forEach(m=>m.visible=H3.palms); drawPv(); };
 $('palBtn').onclick=()=>$('palFile').click();
 $('palFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader();
@@ -2684,10 +2711,30 @@ $('showHands').onchange=drawEd; $('dim').onchange=drawEd;
 
 // ---------------- export ----------------
 let dl=null; (async()=>{ try{ dl = await window.claude?.use?.("downloads"); }catch(e){ dl=null; } })();
-async function save(data,name){
-  if(!dl){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([data])); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); status(`Saved ${name}.`,'ok'); return true; }
+async function save(data,name,type){
+  if(!dl){ offerFile(data,name,type); return true; }
   try{ await dl.save({filename:name, data}); status(`Saved ${name}.`,'ok'); return true; }
   catch(e){ const c=e?.code; status(c==='declined'?'Save cancelled.':c==='rate_limited'?'A save prompt is already open. Finish it, then try again.':`Couldn't save ${name} (${c||e}).`, c==='declined'?'':'bad'); return false; }
+}
+// a box with plain links the person taps themselves: browsers (Safari above all) block or mishandle downloads
+// started by script after a delay, so nothing is forced
+let offerUrls=[];
+function offerFile(data,name,type){
+  offerUrls.forEach(u=>URL.revokeObjectURL(u)); offerUrls=[];
+  const blob=data instanceof Blob?data:new Blob([data],{type:type||'application/octet-stream'});
+  const url=URL.createObjectURL(blob); offerUrls.push(url);
+  let box=$('saveOffer'); if(!box){ box=document.createElement('div'); box.id='saveOffer'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','Your file is ready'); }
+  (document.fullscreenElement||document.webkitFullscreenElement||document.body).appendChild(box);
+  const mb=blob.size/1048576, sz=mb>=1?mb.toFixed(1)+' MB':Math.max(1,Math.round(blob.size/1024))+' KB';
+  box.innerHTML=`<p><b>Ready:</b> <span class="nm"></span> <span class="sz">(${sz})</span></p><div class="btns"><a class="primary dl" download>Download</a><a class="zip" href="#">As .zip</a>${blob.type.startsWith('image/')?'<a class="open" target="_blank" rel="noopener">Open image</a>':''}<button class="x" type="button">Close</button></div>${blob.type.startsWith('image/')?'<p class="hint">On iPhone or iPad, Open image and then press and hold it to save it to Photos.</p>':''}`;
+  box.querySelector('.nm').textContent=name;
+  const d=box.querySelector('.dl'); d.href=url; d.download=name;
+  const o=box.querySelector('.open'); if(o) o.href=url;
+  box.querySelector('.zip').onclick=async e=>{ e.preventDefault(); const zname=name.replace(/\.[^.]+$/,'')+'.zip';
+    const z=new Blob([zip1(name,new Uint8Array(await blob.arrayBuffer()))],{type:'application/zip'}), zu=URL.createObjectURL(z); offerUrls.push(zu);
+    const zl=e.target; zl.textContent='Download .zip'; zl.href=zu; zl.download=zname; zl.onclick=null; };
+  box.querySelector('.x').onclick=()=>{ box.remove(); offerUrls.forEach(u=>URL.revokeObjectURL(u)); offerUrls=[]; };
+  d.focus(); status(`${name} is ready to download.`,'ok');
 }
 // a .pmap can't be saved directly here, so it goes inside a .zip (stored, no compression)
 const CRC=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
@@ -2706,7 +2753,7 @@ function openposeData(){
   const flat=a=>a.flatMap(p=>[+p.x.toFixed(2),+p.y.toFixed(2),1]);
   return {version:1.3, canvas_width:st.W, canvas_height:st.H, people:[{pose_keypoints_2d:flat(COCO.map(pt)), hand_left_keypoints_2d:flat(st.Hd.left), hand_right_keypoints_2d:flat(st.Hd.right), face_keypoints_2d:[]}]};
 }
-$('exOpJson').onclick=()=>{ save(JSON.stringify(openposeData()), st.imgName+'_keypoints.json'); };
+$('exOpJson').onclick=()=>{ save(JSON.stringify(openposeData()), st.imgName+'_keypoints.json', 'application/json'); };
 function hsv(h){ const i=Math.floor(h*6), f=h*6-i, q=1-f; return [[1,f,0],[q,1,0],[0,1,f],[0,q,1],[f,0,1],[1,0,q]][i%6].map(x=>Math.round(x*255)); }
 $('exOpPng').onclick=()=>{
   const c=document.createElement('canvas'); c.width=st.W; c.height=st.H; const g=c.getContext('2d');
@@ -2722,7 +2769,7 @@ $('exOpPng').onclick=()=>{
   for(const s of ['left','right']){ const h=st.Hd[s]; g.lineWidth=Math.max(2,sw/2);
     he.forEach(([a,b],i)=>{ g.strokeStyle=`rgb(${hsv(i/he.length).join(',')})`; g.beginPath(); g.moveTo(h[a].x,h[a].y); g.lineTo(h[b].x,h[b].y); g.stroke(); });
     g.fillStyle='rgb(0,0,255)'; h.forEach(p=>{ g.beginPath(); g.arc(p.x,p.y,Math.max(2,sw/2),0,7); g.fill(); }); }
-  c.toBlob(b=>save(b, st.imgName+'_openpose.png'));
+  c.toBlob(b=>save(b, st.imgName+'_openpose.png', 'image/png'));
 };
 $('tplBtn').onclick=()=>$('tplFile').click();
 $('tplFile').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader();
