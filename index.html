@@ -1724,7 +1724,7 @@ const HAIR_STYLES = [
   ['mh:culturalibre_hair_02','Short side part ✦','Short'],['mh:culturalibre_hair_05','Short textured ✦','Short'],
   ['mh:littleright_bobcut_hair','Bob cut ✦','Medium'],['mh:toigo_blunt_bob','Blunt bob ✦','Medium'],['mh:toigo_blunt_bob_with_bangs','Blunt bob, bangs ✦','Medium'],
   ['mh:toigo_curled_under_bob','Curled-under bob ✦','Medium'],['mh:toigo_curled_under_bob_with_bangs','Curled-under bob, bangs ✦','Medium'],
-  ['mh:toigo_inverted_bob','Inverted bob ✦','Medium'],['mh:toigo_inverted_bob_with_bangs','Inverted bob, bangs ✦','Medium'],
+  ['mh:toigo_inverted_bob','Inverted bob ✦','Medium'],['mh:cortu_strawberry_cloud_hair','Curly bob ✦','Medium'],['mh:toigo_inverted_bob_with_bangs','Inverted bob, bangs ✦','Medium'],
   ['mh:cortu_straight_bangs','Long, straight bangs ✦','Long'],['mh:o4saken_long01','Long, side-swept ✦','Long'],
   ['mh:short01','Short crop ✦','Short'],['mh:short02','Classic short ✦','Short'],['mh:short04','Short taper ✦','Short'],['mh:short03','Side-swept fringe ✦','Short'],
   ['mh:elvs_maxwell_hair','Spiky quiff ✦','Short'],['mh:long01','Long, straight ✦','Long'],['mh:ponytail01','Low ponytail ✦','Tied up'],
@@ -1749,7 +1749,7 @@ function hairPack(key){ const e=HAIR_PACK[key]; if(e) return e.data||null;
 const HAIR_KEEP=new Set(['root','spine05','spine04','spine03','spine02','spine01','neck01','neck02','neck03','head']);
 const hairBone=b=>{ const nm=HUMAN.bones[b]; if(HAIR_KEEP.has(nm)) return b; if(/^(clavicle|shoulder|upperarm|lowerarm|breast)/.test(nm)) return BI.spine01; return BI.head; };
 // per-style fit: top flattens hair piled above the crown; tuck pulls stray front ends in under the chin; trim drops them; nape drops straggly ends below the back hairline; under adds a solid hair-coloured layer on the scalp so thin hair doesn't show skin; len shortens hair hanging below the jaw; xs narrows hair side to side beyond the head; strands inks the separation lines drawn into the mask's green channel; noLine skips the outline on busy card hair; radialN bends the shading normals toward a smooth dome so stacked cards don't stripe; cut is the alpha cut-off (lower fills thin textures in); narrow pulls in hair sticking out past the sides of the head; thin pulls the hair in toward the head (sideways only, so lengths stay); fringe lifts bangs clear of the eyes; ears tucks hair above the ears
-const HAIR_FIT={littleright_bobcut_hair:{thin:.8, top:.6, narrow:.35, narrowTop:true}, toigo_blunt_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob:{thin:.92},
+const HAIR_FIT={cortu_strawberry_cloud_hair:{len:.5, thin:1.15}, littleright_bobcut_hair:{thin:.8, top:.6, narrow:.35, narrowTop:true}, toigo_blunt_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob_with_bangs:{thin:.86, tuck:true}, toigo_curled_under_bob:{thin:.92},
   toigo_inverted_bob:{thin:.85}, toigo_inverted_bob_with_bangs:{thin:.86, trim:true, narrow:.2, narrowLow:true}, toigo_blunt_bob:{thin:.94, trim:true}, o4saken_long01:{thin:.72, top:.45, fringe:true},
   cortu_straight_bangs:{thin:.9, fringe:true}, culturalibre_hair_05:{ears:true}, short03:{thin:.75, top:.5, under:true, radialN:.6}, elvs_maxwell_hair:{thin:.85, narrow:.35, narrowTop:true}, long01:{xs:.72, strands:true}, rehmanpolanski_hair_bun_brown:{under:true}};
 function hairTidy(V,nv,fit,P,N,SI,SW){
